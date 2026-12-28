@@ -128,6 +128,7 @@ changes them.
 | `try-parse-int` | `string -- integer boolean`; parse, or return `0 false` |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
+| `byte-slice` | `string start count -- string`; copy a range of bytes |
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
@@ -170,6 +171,23 @@ do not decode or validate UTF-8: each byte is returned as an unsigned integer.
 `./kitten examples/bytes.ktn Cat` demonstrates iterating over an argument's bytes.
 The current NUL-terminated representation scans the string to determine its
 length for either operation; repeated indexing is not yet optimized.
+
+`byte-slice` copies `count` bytes starting at the zero-based byte offset `start`
+into a new immutable string. Both integers must be nonnegative, `start` may be
+at most the input's byte length, and `count` must fit within the remaining bytes.
+Invalid ranges are errors rather than silently shortened. A zero count returns
+an empty string, including at the end of the input or on an empty input.
+
+```kitten
+"kitten" 3 3 byte-slice say           // ten
+"cat" dup 1 1 byte-slice say say     // a, then cat (input is unchanged)
+```
+
+Slicing preserves raw bytes and may split a UTF-8 character; it does not decode
+or validate text. Each result is limited to 1 MiB and uses arena storage until
+exit. `./kitten examples/slice-file.ktn input.txt 10 20` prints exactly 20 bytes
+from byte offset 10, without adding a newline. The example reads the complete
+file first and shares `read-file`'s size and NUL-free restrictions.
 
 `concat` joins two strings into a new immutable string. It preserves the bytes
 of both inputs, including UTF-8 and escapes, and leaves any shared input values

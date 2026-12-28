@@ -1,0 +1,6 @@
+// Print a byte range from a NUL-free file. Offset and count must fit the file.
+// Run: ./kitten examples/slice-file.ktn input.txt 10 20
+0 arg read-file
+1 arg parse-int
+2 arg parse-int
+byte-slice print

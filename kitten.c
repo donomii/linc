@@ -137,7 +137,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "concat", "read-file", "write-file", "try-parse-int", NULL
+    "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file", "try-parse-int", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -415,6 +415,17 @@ static void run_word(const char *name, unsigned depth) {
         if (index < 0 || (uint64_t)index >= strlen(text))
             fail("byte index out of range");
         push((Value){.type = INTEGER, .as.integer = (unsigned char)text[index]});
+    } else if (!strcmp(name, "byte-slice")) {
+        int64_t count = pop_type(INTEGER).as.integer;
+        int64_t start = pop_type(INTEGER).as.integer;
+        const char *text = pop_type(STRING).as.string;
+        size_t length = strlen(text);
+        if (start < 0 || count < 0 || (uint64_t)start > length ||
+            (uint64_t)count > length - (size_t)start)
+            fail("byte slice out of range");
+        if ((uint64_t)count > STRING_LIMIT) fail("byte slice exceeds 1 MiB limit");
+        push((Value){.type = STRING,
+                     .as.string = copy_text(text + (size_t)start, (size_t)count)});
     } else if (!strcmp(name, "parse-int") || !strcmp(name, "try-parse-int")) {
         const char *text = pop_type(STRING).as.string;
         int64_t number = 0;

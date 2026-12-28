@@ -334,6 +334,57 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn('<command>:2:1: error: byte index out of range', result.stderr)
 
+    def test_byte_slice(self):
+        self.ok('"kitten" 3 3 byte-slice say', 'ten\n')
+        self.ok('"cat" dup 1 1 byte-slice say say', 'a\ncat\n')
+        # Compare all valid ranges with Python byte slicing, including UTF-8 cuts.
+        for data in [b'', b'Cat', b'a\nb', '猫é'.encode('utf-8'), b'\x80\xff']:
+            for start in range(len(data) + 1):
+                for count in range(len(data) - start + 1):
+                    with self.subTest(data=data, start=start, count=count):
+                        result = subprocess.run(
+                            [BINARY, '-e', f'0 arg {start} {count} byte-slice print', data],
+                            capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout, data[start:start + count])
+                        self.assertEqual(result.stderr, b'')
+        self.ok('"12345" 1 3 byte-slice 1 1 byte-slice parse-int say', '3\n')
+        self.ok('"a" 20 { dup concat } times 0 1048576 byte-slice byte-length say',
+                '1048576\n')
+
+    def test_byte_slice_errors(self):
+        for source, message in [
+            ('byte-slice', 'stack underflow'), ('0 byte-slice', 'stack underflow'),
+            ('0 0 byte-slice', 'stack underflow'), ('1 0 0 byte-slice', 'expected string'),
+            ('"cat" true 1 byte-slice', 'expected integer'),
+            ('"cat" 0 false byte-slice', 'expected integer'),
+            ('define byte-slice {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for text, start, count in [('', 0, 1), ('cat', -1, 1), ('cat', 0, -1),
+                                   ('cat', 4, 0), ('cat', 3, 1), ('cat', 2, 2),
+                                   ('cat', 2**63 - 1, 2**63 - 1),
+                                   ('cat', 1, 2**63 - 1), ('cat', -(2**63), 0),
+                                   ('cat', 0, -(2**63))]:
+            with self.subTest(text=text, start=start, count=count):
+                result = run(args=['-e', f'0 arg {start} {count}\nbyte-slice', text])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('<command>:2:1: error: byte slice out of range', result.stderr)
+
+    def test_slice_file_example(self):
+        example = str(ROOT / 'examples' / 'slice-file.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            data = b'header\n\x80\xff\ntrailer'
+            path.write_bytes(data)
+            for start, count in [(0, len(data)), (7, 2), (len(data), 0)]:
+                result = subprocess.run([BINARY, example, str(path), str(start), str(count)],
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, data[start:start + count])
+                self.assertEqual(path.read_bytes(), data)
+
     def test_bytes_example(self):
         for text in ['', 'Cat', 'two words', '猫', 'é', 'e\u0301', '\t\n']:
             with self.subTest(text=text):
