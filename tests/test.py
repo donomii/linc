@@ -588,6 +588,60 @@ class LanguageTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertRegex(result.stderr, r'<command>:2:1: error: cannot (write|close) file')
 
+    def test_try_write_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output 猫.txt'
+            for content in [b'long initial content\r\n', '猫'.encode('utf-8'), b'', b'\x80\xff']:
+                with self.subTest(content=content):
+                    result = subprocess.run(
+                        [BINARY, '-e', '0 arg dup 1 arg try-write-file say print',
+                         content, str(path)], capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, b'true\n' + content)
+                    self.assertEqual(result.stderr, b'')
+                    self.assertEqual(path.read_bytes(), content)
+
+    def test_try_write_file_failures(self):
+        self.bad('try-write-file', 'stack underflow')
+        self.bad('"text" 42 try-write-file', 'expected string')
+        self.bad('define try-write-file {}', 'invalid or reserved')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'keep.txt'
+            path.write_bytes(b'keep this')
+            for source, message in [('0 arg try-write-file', 'stack underflow'),
+                                    ('42 0 arg try-write-file', 'expected string')]:
+                result = run(args=['-e', source, str(path)])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(path.read_bytes(), b'keep this')
+            missing = Path(directory) / 'missing' / 'output.txt'
+            cases = [(str(missing), '"text"'), (directory, '"text"')]
+            if os.path.exists('/dev/full'):
+                # Exercise both buffered close failure and a larger direct write.
+                cases += [('/dev/full', '"x"'), ('/dev/full', '"x" 14 { dup concat } times')]
+            for target, source in cases:
+                with self.subTest(target=target, source=source):
+                    result = run(args=['-e', source + ' 0 arg try-write-file say '
+                                       '"after" 1 arg write-file .s', target, str(path)])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, 'false\n\n')
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(path.read_bytes(), b'after')
+            self.assertFalse(missing.exists())
+
+    def test_save_or_print_example(self):
+        example = str(ROOT / 'examples' / 'save-or-print.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output.txt'
+            for content in ['', 'hello\n', '猫']:
+                for target, expected in [(str(path), ''), (directory, content)]:
+                    with self.subTest(content=content, target=target):
+                        result = run(args=[example, target, content])
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout, expected)
+                        self.assertEqual(result.stderr, '')
+                        self.assertEqual(path.read_bytes(), content.encode('utf-8'))
+
     def test_copy_example(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source.txt'

@@ -133,6 +133,7 @@ changes them.
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
 | `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
+| `try-write-file` | `contents path -- boolean`; write a file and report success |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
@@ -234,8 +235,7 @@ read. The flag does not distinguish failure causes. For example:
 Run `./kitten examples/cat-or.ktn settings.txt "default settings"` to print a
 file's contents or fallback text without adding a newline. Stack underflow,
 non-string paths, allocation failures, and other resource limits remain fatal;
-`try-read-file` does not catch unrelated errors. Streaming and recoverable writes
-remain future work.
+`try-read-file` does not catch unrelated errors. Streaming remains future work.
 
 `write-file` consumes a contents string followed by a path string. It creates the
 file or truncates an existing file, writes the bytes in binary mode without an
@@ -254,6 +254,25 @@ error does not undo a completed write. The copy example reads the complete sourc
 before opening the destination, so a read failure leaves the destination alone
 and using the same source and destination path is supported. It shares the
 reader's 1 MiB and NUL-free restrictions and does not copy file metadata.
+
+`try-write-file` has the same create/truncate behavior as `write-file`, but returns
+`true` only when opening, writing all bytes, and closing succeed. Any open, write,
+or close failure returns `false` without a diagnostic and lets the program
+continue. Both strings are consumed in either case. Any opened file is closed
+before returning, including after a write failure. The flag does not identify
+the cause of failure, and a `false` result may leave a truncated or partially
+written file; it does not undo changes. Stack underflow, non-string operands,
+and unrelated errors remain fatal. Both operand types are checked before opening
+the destination.
+
+```kitten
+"Hello!" "greeting.txt" try-write-file
+{ "saved" say } { "could not save" say } if
+```
+
+`./kitten examples/save-or-print.ktn output.txt "Hello!"` saves the text to a
+file, or prints it to standard output if saving fails. The example retains a
+copy of the string for that fallback and adds no newline to either destination.
 
 ## Errors and current limits
 

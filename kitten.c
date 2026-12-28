@@ -138,7 +138,7 @@ static const char *const builtin_names[] = {
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
     "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file",
-    "try-parse-int", "try-read-file", NULL
+    "try-parse-int", "try-read-file", "try-write-file", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -390,17 +390,25 @@ static void run_word(const char *name, unsigned depth) {
         }
         push((Value){.type = STRING, .as.string = text ? text : ""});
         if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = text != NULL});
-    } else if (!strcmp(name, "write-file")) {
+    } else if (!strcmp(name, "write-file") || !strcmp(name, "try-write-file")) {
         const char *path = pop_type(STRING).as.string;
         const char *text = pop_type(STRING).as.string;
+        bool recoverable = !strcmp(name, "try-write-file"), success = false;
         size_t length = strlen(text);
         FILE *output = fopen(path, "wb");
-        if (!output) fail("cannot open file '%s': %s", path, strerror(errno));
-        size_t written = fwrite(text, 1, length, output);
-        int write_error = errno;
-        int close_result = fclose(output); /* Also reports buffered write errors. */
-        if (written != length) fail("cannot write file '%s': %s", path, strerror(write_error));
-        if (close_result) fail("cannot close file '%s': %s", path, strerror(errno));
+        if (!output && !recoverable) fail("cannot open file '%s': %s", path, strerror(errno));
+        if (output) {
+            size_t written = fwrite(text, 1, length, output);
+            bool write_failed = written != length || ferror(output);
+            int write_error = errno;
+            int close_result = fclose(output); /* Also reports buffered write errors. */
+            if (!recoverable && write_failed)
+                fail("cannot write file '%s': %s", path, strerror(write_error));
+            if (!recoverable && close_result)
+                fail("cannot close file '%s': %s", path, strerror(errno));
+            success = !write_failed && !close_result;
+        }
+        if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = success});
     } else if (!strcmp(name, "concat")) {
         const char *right = pop_type(STRING).as.string;
         const char *left = pop_type(STRING).as.string;
