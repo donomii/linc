@@ -309,6 +309,49 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, f'{greeting}\n{len(greeting.encode("utf-8"))}\n')
 
+    def test_read_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'a file 猫.txt'
+            for content in [b'', b'hello\r\nworld\n', '猫\né'.encode('utf-8'),
+                            b'"this is data" say', b'\x80\xff']:
+                with self.subTest(content=content):
+                    path.write_bytes(content)
+                    result = subprocess.run([BINARY, str(ROOT / 'examples' / 'cat.ktn'),
+                                             str(path)], capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, content)
+                    self.assertEqual(result.stderr, b'')
+                    self.assertEqual(path.read_bytes(), content)
+            path.write_bytes(b'21')
+            result = run(args=['-e', '0 arg read-file dup parse-int 2 * say say', str(path)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '42\n21\n')
+
+    def test_read_file_errors_and_limits(self):
+        self.bad('read-file', 'stack underflow')
+        self.bad('42 read-file', 'expected string')
+        self.bad('define read-file {}', 'invalid or reserved')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            result = run(args=['-e', '0 arg\nread-file', str(path)])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('<command>:2:1: error: cannot open file', result.stderr)
+            for content, message in [(b'before\x00after', 'NUL byte in file'),
+                                     (b'x' * (1024 * 1024 + 1), 'file exceeds')]:
+                path.write_bytes(content)
+                result = run(args=['-e', '0 arg\nread-file print', str(path)])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn(f'<command>:2:1: error: {message}', result.stderr)
+            path.write_bytes(b'x' * (1024 * 1024))
+            result = run(args=['-e', '0 arg read-file byte-length say', str(path)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '1048576\n')
+            if sys.platform.startswith('linux'):
+                result = run(args=['-e', '0 arg read-file', directory])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn('cannot read file', result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -137,7 +137,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "concat", NULL
+    "byte-length", "byte-at", "concat", "read-file", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -303,6 +303,7 @@ static bool equal(Value a, Value b) {
     return false;
 }
 static void execute(Node *node, unsigned depth);
+static char *read_text(FILE *input, size_t limit, const char *kind);
 static void run_word(const char *name, unsigned depth) {
     if (!strcmp(name, "dup")) { need(1); push(stack[stack_size - 1]); }
     else if (!strcmp(name, "drop")) { need(1); --stack_size; }
@@ -364,6 +365,13 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "read-file")) {
+        const char *path = pop_type(STRING).as.string;
+        FILE *input = fopen(path, "rb");
+        if (!input) fail("cannot open file '%s': %s", path, strerror(errno));
+        char *text = read_text(input, STRING_LIMIT, "file");
+        if (fclose(input)) fail("cannot close file '%s': %s", path, strerror(errno));
+        push((Value){.type = STRING, .as.string = text});
     } else if (!strcmp(name, "concat")) {
         const char *right = pop_type(STRING).as.string;
         const char *left = pop_type(STRING).as.string;
@@ -423,16 +431,16 @@ static void execute(Node *node, unsigned depth) {
         else push(node->value);
     }
 }
-static char *read_source(FILE *input) {
-    char *source = allocate(SOURCE_LIMIT + 2);
+static char *read_text(FILE *input, size_t limit, const char *kind) {
+    char *text = allocate(limit + 2);
     size_t length = 0, got;
-    while ((got = fread(source + length, 1, SOURCE_LIMIT + 1 - length, input))) {
+    while ((got = fread(text + length, 1, limit + 1 - length, input))) {
         length += got;
-        if (length > SOURCE_LIMIT) fail("source exceeds 1 MiB limit");
+        if (length > limit) fail("%s exceeds %zu byte limit", kind, limit);
     }
-    if (ferror(input)) fail("cannot read input: %s", strerror(errno));
-    if (memchr(source, '\0', length)) fail("NUL byte in source");
-    return source;
+    if (ferror(input)) fail("cannot read %s: %s", kind, strerror(errno));
+    if (memchr(text, '\0', length)) fail("NUL byte in %s", kind);
+    return text;
 }
 static void usage(FILE *out) {
     fputs("Usage: kitten [-e PROGRAM | FILE | -] [ARG ...]\n"
@@ -461,7 +469,7 @@ int main(int argc, char **argv) {
             input = fopen(filename, "rb");
             if (!input) fail("cannot open file: %s", strerror(errno));
         }
-        source = read_source(input);
+        source = read_text(input, SOURCE_LIMIT, "source");
         if (input != stdin && fclose(input)) fail("cannot close input file");
     } else { usage(stderr); return 2; }
     program_argc = argc - first_arg;
