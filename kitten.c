@@ -46,6 +46,8 @@ static Memory *memory;
 static Value stack[STACK_LIMIT];
 static size_t stack_size, word_count, steps;
 static Word words[WORD_LIMIT];
+static int program_argc;
+static char **program_argv;
 static const char *filename = "<input>";
 static size_t error_line = 1, error_column = 1;
 
@@ -117,7 +119,7 @@ static bool integer_token(const char *s) {
 static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
-    "not", "and", "or", "say", "print", ".s", NULL
+    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -346,6 +348,13 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "arg-count")) {
+        push((Value){.type = INTEGER, .as.integer = program_argc});
+    } else if (!strcmp(name, "arg")) {
+        int64_t index = pop_type(INTEGER).as.integer;
+        if (index < 0 || index >= program_argc) fail("argument index out of range");
+        /* argv strings live until exit; language strings are immutable. */
+        push((Value){.type = STRING, .as.string = program_argv[index]});
     } else if (!strcmp(name, "say") || !strcmp(name, "print")) {
         need(1);
         display(stack[--stack_size]);
@@ -384,24 +393,28 @@ static char *read_source(FILE *input) {
     return source;
 }
 static void usage(FILE *out) {
-    fputs("Usage: kitten [-e PROGRAM | FILE | -]\n"
+    fputs("Usage: kitten [-e PROGRAM | FILE | -] [ARG ...]\n"
           "Run a program from a file, -e text, or standard input (default).\n"
+          "Arguments after the program are available through arg-count and arg.\n"
           "Examples: kitten -e '6 7 * say'\n"
-          "          kitten -e 'define square { dup * } 9 square say'\n", out);
+          "          kitten -e '0 arg say' hello\n", out);
 }
 int main(int argc, char **argv) {
     char *source;
+    int first_arg = 1;
     if (argc == 2 && !strcmp(argv[1], "--help")) { usage(stdout); return 0; }
-    if (argc == 3 && !strcmp(argv[1], "-e")) {
+    if (argc >= 3 && !strcmp(argv[1], "-e")) {
+        first_arg = 3;
         filename = "<command>";
         size_t length = strlen(argv[2]);
         if (length > SOURCE_LIMIT) fail("source exceeds 1 MiB limit");
         source = copy_text(argv[2], length);
-    } else if (argc == 1 || (argc == 2 && strcmp(argv[1], "-e") &&
+    } else if (argc == 1 || (argc >= 2 && strcmp(argv[1], "-e") &&
                (argv[1][0] != '-' || !strcmp(argv[1], "-")))) {
+        if (argc >= 2) first_arg = 2;
         FILE *input = stdin;
         filename = "<stdin>";
-        if (argc == 2 && strcmp(argv[1], "-")) {
+        if (argc >= 2 && strcmp(argv[1], "-")) {
             filename = argv[1];
             input = fopen(filename, "rb");
             if (!input) fail("cannot open file: %s", strerror(errno));
@@ -409,6 +422,8 @@ int main(int argc, char **argv) {
         source = read_source(input);
         if (input != stdin && fclose(input)) fail("cannot close input file");
     } else { usage(stderr); return 2; }
+    program_argc = argc - first_arg;
+    program_argv = argv + first_arg;
     Parser parser = {source, source, filename, 1, 1};
     Node *program = parse_sequence(&parser, 0);
     execute(program, 0);

@@ -29,6 +29,22 @@ cc -std=c11 -O2 -Wall -Wextra -Wpedantic kitten.c -o kitten
 or `-`, it reads standard input until EOF. This is batch input, not yet a REPL.
 Use `./kitten ./-filename` for a filename beginning with `-`.
 
+Pass program arguments after the filename, `-e PROGRAM`, or explicit `-`:
+
+```sh
+./kitten -e '"Hello, " print 0 arg say' world
+./kitten examples/arguments.ktn hello "two words"
+printf '0 arg say\n' | ./kitten - hello
+```
+
+`arg-count` pushes the number of program arguments, excluding the executable,
+source filename, and `-e` source text. `arg` consumes a zero-based integer index
+and pushes that argument as an immutable string. Without arguments the count is
+zero. Empty strings and whitespace within a quoted shell argument are preserved;
+arguments are never evaluated as source. Everything after the program is data,
+including `--help`, `-e`, and `--`. An index outside `0 <= index < arg-count` is
+a runtime error. Use explicit `-` to pass arguments to a program read from stdin.
+
 ## A small language
 
 ```kitten
@@ -78,6 +94,8 @@ changes them.
 | `= !=` | `a b -- boolean`; scalar equality, different types compare unequal |
 | `not` | `boolean -- boolean` |
 | `and or` | `boolean boolean -- boolean`; eager boolean operations |
+| `arg-count` | `-- integer`; number of program arguments |
+| `arg` | `index -- string`; retrieve a program argument (zero-based) |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
@@ -118,7 +136,7 @@ arithmetic against an independent Python integer oracle. CI runs both targets.
 
 ## Next small milestones
 
-1. Improve diagnostics, add a persistent REPL, and expose program arguments.
+1. Improve diagnostics and add a persistent REPL.
 2. Add byte/string operations and collections with clear ownership rules.
 3. Add explicit file read/write operations and recoverable I/O errors.
 4. Introduce stack-effect checking for definitions and quotation combinators.

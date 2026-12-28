@@ -139,7 +139,7 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, '42\n'))
         self.assertEqual(run('3 say', ['-']).stdout, '3\n')
         self.assertEqual(run(args=['--help']).returncode, 0)
-        for args in [['-e'], ['--unknown'], ['one', 'two']]:
+        for args in [['-e'], ['--unknown'], ['--help', 'extra']]:
             self.assertEqual(run(args=args).returncode, 2)
         with tempfile.TemporaryDirectory() as directory:
             result = run(args=[str(Path(directory) / 'missing.ktn')])
@@ -151,6 +151,50 @@ class LanguageTests(unittest.TestCase):
                                         stderr=subprocess.PIPE, text=True, timeout=10)
             self.assertEqual(result.returncode, 1)
             self.assertIn('cannot write standard output', result.stderr)
+
+    def test_program_arguments(self):
+        source = 'arg-count say 0 arg say 1 arg say 2 arg say 0 arg say'
+        arguments = ['two words', '', '猫']
+        expected = '3\ntwo words\n\n猫\ntwo words\n'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'arguments.ktn'
+            path.write_text(source)
+            for args, stdin in [
+                (['-e', source, *arguments], None),
+                ([str(path), *arguments], None),
+                (['-', *arguments], source),
+            ]:
+                with self.subTest(args=args):
+                    result = run(stdin, args)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, expected)
+                    self.assertEqual(result.stderr, '')
+            path.write_text('arg-count say')
+            self.assertEqual(run(args=[str(path)]).stdout, '0\n')
+        self.ok('arg-count say', '0\n')
+        for args in [['-'], ['-e', 'arg-count say']]:
+            result = run('arg-count say', args)
+            self.assertEqual((result.returncode, result.stdout), (0, '0\n'))
+
+        # Interpreter-looking flags and source text after the program are data.
+        arguments = ['--help', '-e', '-', '--', '42 say']
+        result = run(args=[str(ROOT / 'examples' / 'arguments.ktn'), *arguments])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '\n'.join(arguments) + '\n')
+
+    def test_program_argument_errors(self):
+        for source, message in [
+            ('arg', 'stack underflow'), ('true arg', 'expected integer'),
+            ('"0" arg', 'expected integer'), ('0 arg', 'argument index out of range'),
+            ('define arg {}', 'invalid or reserved'),
+            ('define arg-count {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for index in [-1, 1, -(2**63), 2**63 - 1]:
+            result = run(args=['-e', f'{index}\narg', 'only'])
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('<command>:2:1: error: argument index out of range', result.stderr)
 
 
 if __name__ == '__main__':
