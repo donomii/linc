@@ -137,7 +137,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "concat", "read-file", NULL
+    "byte-length", "byte-at", "concat", "read-file", "write-file", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -372,6 +372,17 @@ static void run_word(const char *name, unsigned depth) {
         char *text = read_text(input, STRING_LIMIT, "file");
         if (fclose(input)) fail("cannot close file '%s': %s", path, strerror(errno));
         push((Value){.type = STRING, .as.string = text});
+    } else if (!strcmp(name, "write-file")) {
+        const char *path = pop_type(STRING).as.string;
+        const char *text = pop_type(STRING).as.string;
+        size_t length = strlen(text);
+        FILE *output = fopen(path, "wb");
+        if (!output) fail("cannot open file '%s': %s", path, strerror(errno));
+        size_t written = fwrite(text, 1, length, output);
+        int write_error = errno;
+        int close_result = fclose(output); /* Also reports buffered write errors. */
+        if (written != length) fail("cannot write file '%s': %s", path, strerror(write_error));
+        if (close_result) fail("cannot close file '%s': %s", path, strerror(errno));
     } else if (!strcmp(name, "concat")) {
         const char *right = pop_type(STRING).as.string;
         const char *left = pop_type(STRING).as.string;

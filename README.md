@@ -114,6 +114,7 @@ changes them.
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
+| `write-file` | `contents path --`; create or replace a file with a string's bytes |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
@@ -171,6 +172,24 @@ The initial reader reserves a 1 MiB buffer per read, retained until process exit
 and charged to the arena budget even for small files. Streaming and recoverable
 I/O errors remain future work.
 
+`write-file` consumes a contents string followed by a path string. It creates the
+file or truncates an existing file, writes the bytes in binary mode without an
+added newline, and closes the handle before returning. An empty string creates
+an empty file or clears an existing file. Both operands are checked before the
+file is opened. Relative paths use the process's working directory.
+
+```sh
+./kitten -e '"Hello, file!\n" 0 arg write-file' greeting.txt
+./kitten examples/copy.ktn source.txt destination.txt
+```
+
+Open, write, and close failures are runtime errors. Writes are not atomic: an
+I/O failure can leave a truncated or partially written file, and a later program
+error does not undo a completed write. The copy example reads the complete source
+before opening the destination, so a read failure leaves the destination alone
+and using the same source and destination path is supported. It shares the
+reader's 1 MiB and NUL-free restrictions and does not copy file metadata.
+
 ## Errors and current limits
 
 Errors include a filename, line, and column on stderr and return status 1. Invalid
@@ -189,7 +208,7 @@ including their bookkeeping headers; exceeding the budget is a runtime or parse
 error. This budget does not include the stack, command-line arguments, C library
 buffers, or allocator overhead. Definitions and quotations share immutable objects.
 
-File reading and standard output are available. File writing, streaming I/O, and
+File reading, file writing, and standard output are available. Streaming I/O and
 networking are not implemented yet.
 
 ## Tests
@@ -207,7 +226,7 @@ arithmetic against an independent Python integer oracle. CI runs both targets.
 
 1. Improve diagnostics and add a persistent REPL.
 2. Add byte/string operations and collections with clear ownership rules.
-3. Add file writing, streaming reads, and recoverable I/O errors.
+3. Add streaming I/O and recoverable I/O errors.
 4. Introduce stack-effect checking for definitions and quotation combinators.
 5. Add modules and a standard vocabulary written in the language.
 6. Add a small POSIX networking layer with explicit resource lifetime and tests

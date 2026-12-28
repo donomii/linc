@@ -1,0 +1,4 @@
+// Copy a NUL-free file of at most 1 MiB, replacing the destination contents.
+// Run: ./kitten examples/copy.ktn source.txt destination.txt
+// Finish reading before opening the destination, even if both paths are equal.
+0 arg read-file 1 arg write-file

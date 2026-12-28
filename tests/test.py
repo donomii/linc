@@ -352,6 +352,69 @@ class LanguageTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('cannot read file', result.stderr)
 
+    def test_write_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'output 猫.txt'
+            for content in ['long initial content\r\n', '猫', 'short', '']:
+                result = run(args=['-e', '0 arg 1 arg write-file .s', content, str(path)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '\n')  # Both operands were consumed.
+                self.assertEqual(path.read_bytes(), content.encode('utf-8'))
+            result = subprocess.run([BINARY, '-', str(path)],
+                                    input=b'"\x80\xff" 0 arg write-file',
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(path.read_bytes(), b'\x80\xff')
+            result = run(args=['-e', '"saved" dup 0 arg write-file say '
+                              '0 arg read-file say', str(path)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, 'saved\nsaved\n')
+
+    def test_write_file_errors(self):
+        self.bad('write-file', 'stack underflow')
+        self.bad('"text" 42 write-file', 'expected string')
+        self.bad('define write-file {}', 'invalid or reserved')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'keep.txt'
+            path.write_bytes(b'keep this')
+            for source, message in [('0 arg write-file', 'stack underflow'),
+                                    ('42 0 arg write-file', 'expected string')]:
+                result = run(args=['-e', source, str(path)])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(path.read_bytes(), b'keep this')
+            missing = Path(directory) / 'missing' / 'output.txt'
+            result = run(args=['-e', '"text" 0 arg\nwrite-file', str(missing)])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('<command>:2:1: error: cannot open file', result.stderr)
+            self.assertFalse(missing.exists())
+        if os.path.exists('/dev/full'):
+            # Exercise both buffered close failure and a larger direct write.
+            for source in ['"x"', '"x" 14 { dup concat } times']:
+                result = run(args=['-e', source + ' 0 arg\nwrite-file', '/dev/full'])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertRegex(result.stderr, r'<command>:2:1: error: cannot (write|close) file')
+
+    def test_copy_example(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.txt'
+            target = Path(directory) / 'target.txt'
+            example = str(ROOT / 'examples' / 'copy.ktn')
+            for content in [b'', b'hello\r\n', b'\x80\xff', b'x' * (1024 * 1024)]:
+                source.write_bytes(content)
+                for destination in [target, source]:
+                    result = run(args=[example, str(source), str(destination)])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(destination.read_bytes(), content)
+                    self.assertEqual(source.read_bytes(), content)
+            source.write_bytes(b'invalid\x00input')
+            target.write_bytes(b'keep this')
+            result = run(args=[example, str(source), str(target)])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('NUL byte in file', result.stderr)
+            self.assertEqual(target.read_bytes(), b'keep this')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
