@@ -450,6 +450,52 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, '42\n21\n')
 
+    def test_read_file_batch_storage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            # Previously, 200 reads exceeded the arena budget even for empty files.
+            for content in [b'', b'hello']:
+                path.write_bytes(content)
+                result = run(args=['-e', '200 { 0 arg read-file drop } times "done" say', str(path)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'done\n')
+                self.assertEqual(result.stderr, '')
+            # Rejected input must not accumulate a full-size allocation per attempt.
+            for content in [b'bad\x00data', b'x' * (1024 * 1024 + 1)]:
+                path.write_bytes(content)
+                result = run(args=['-e', '0 200 { 0 arg try-read-file '
+                                   '{ drop 1 + } { drop } if } times say', str(path)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '0\n')
+                self.assertEqual(result.stderr, '')
+
+    def test_read_file_results_survive_later_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first = Path(directory) / 'first.txt'
+            second = Path(directory) / 'second.txt'
+            first.write_bytes(b'first')
+            for content in [b'x' * (1024 * 1024), b'last', b'', b'bad\x00data']:
+                second.write_bytes(content)
+                result = run(args=['-e', '0 arg read-file 1 arg try-read-file '
+                                   'say byte-length say say', str(first), str(second)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = 'false\n0\n' if b'\x00' in content else f'true\n{len(content)}\n'
+                self.assertEqual(result.stdout, expected + 'first\n')
+                self.assertEqual(result.stderr, '')
+
+    def test_file_sizes_example(self):
+        example = str(ROOT / 'examples' / 'file-sizes.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            empty = Path(directory) / 'empty.txt'
+            small = Path(directory) / 'small.txt'
+            empty.write_bytes(b'')
+            small.write_bytes('猫'.encode('utf-8'))
+            for paths, expected in [([], ''), ([str(small), str(empty)] * 100, '3\n0\n' * 100)]:
+                result = run(args=[example, *paths])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                self.assertEqual(result.stderr, '')
+
     def test_read_file_errors_and_limits(self):
         self.bad('read-file', 'stack underflow')
         self.bad('42 read-file', 'expected string')

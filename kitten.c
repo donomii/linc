@@ -483,7 +483,8 @@ static void execute(Node *node, unsigned depth) {
     }
 }
 static char *read_text(FILE *input, size_t limit, const char *kind, bool recoverable) {
-    char *text = allocate(limit + 2);
+    /* Reads are synchronous. Copy validated bytes before reusing this buffer. */
+    static char text[(SOURCE_LIMIT > STRING_LIMIT ? SOURCE_LIMIT : STRING_LIMIT) + 1];
     size_t length = 0, got;
     while ((got = fread(text + length, 1, limit + 1 - length, input))) {
         length += got;
@@ -500,7 +501,7 @@ static char *read_text(FILE *input, size_t limit, const char *kind, bool recover
         if (recoverable) return NULL;
         fail("NUL byte in %s", kind);
     }
-    return text;
+    return copy_text(text, length);
 }
 static void usage(FILE *out) {
     fputs("Usage: kitten [-e PROGRAM | FILE | -] [ARG ...]\n"

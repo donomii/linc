@@ -218,8 +218,17 @@ never evaluated as source. For example:
 Reads are limited to 1 MiB and reject embedded NUL bytes; other bytes, including
 non-UTF-8 data, are preserved. Open, read, close, size, and NUL errors stop the
 program with a diagnostic at the `read-file` word. No partial string is returned.
-The initial reader reserves a 1 MiB buffer per opened file, retained until process
-exit and charged to the arena budget even for small files or failed reads.
+Source and file reads share one reusable 1 MiB scratch buffer plus one byte for
+detecting oversized input. After a complete, valid read, only the actual contents
+plus a terminating NUL and allocation header are copied into the arena. Later
+reads do not change earlier strings. Read, size, and NUL errors add no data
+to the arena. Successfully read contents still live until process
+exit, even when dropped or when closing the file subsequently fails.
+
+`./kitten examples/file-sizes.ktn first.txt second.txt` prints each file's byte
+length in argument order, demonstrating a batch of reads without retaining a
+full-size buffer for every small file. The usual per-file size and NUL restrictions
+apply.
 
 `try-read-file` uses the same reading rules, but returns `contents true` on success
 or `"" false` on an open, read, close, size, or NUL error. The boolean is on top;
@@ -290,8 +299,9 @@ All parsed objects and constructed strings live for the program's duration and
 are freed at exit; there is no garbage collector yet. Dropping a string does not
 reclaim its allocation. Arena allocations are capped at 128 MiB in total,
 including their bookkeeping headers; exceeding the budget is a runtime or parse
-error. This budget does not include the stack, command-line arguments, C library
-buffers, or allocator overhead. Definitions and quotations share immutable objects.
+error. This budget does not include the stack, command-line arguments, the shared
+read buffer, C library buffers, or allocator overhead. Definitions and quotations
+share immutable objects.
 
 File reading, file writing, and standard output are available. Streaming I/O and
 networking are not implemented yet.
