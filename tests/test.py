@@ -196,6 +196,44 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('<command>:2:1: error: argument index out of range', result.stderr)
 
+    def test_parse_int(self):
+        for text, expected in [('0', 0), ('-0', 0), ('+0', 0), ('0009', 9),
+                               ('+42', 42), ('-42', -42),
+                               ('-9223372036854775808', -(2**63)),
+                               ('9223372036854775807', 2**63 - 1)]:
+            with self.subTest(text=text):
+                self.ok(f'"{text}" parse-int say', f'{expected}\n')
+        # Conversion leaves shared immutable strings intact.
+        self.ok('"21" dup parse-int 2 * say say', '42\n21\n')
+
+    def test_parse_int_errors(self):
+        for text in ['', '+', '-', ' 1', '1 ', '\t1', '1\n', '1 2', '1x',
+                     '1.0', '1e2', '0x10', '1_000', '--1', '+-1', '１２',
+                     '9223372036854775808', '-9223372036854775809', '9' * 1000]:
+            with self.subTest(text=text[:40]):
+                result = run(args=['-e', '0 arg\nparse-int say', text])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertIn('<command>:2:1: error: invalid integer string', result.stderr)
+        self.bad('parse-int', 'stack underflow')
+        for value in ['42', 'true', '{}']:
+            self.bad(f'{value} parse-int', 'expected string')
+        self.bad('define parse-int {}', 'invalid or reserved')
+
+    def test_sum_example(self):
+        example = str(ROOT / 'examples' / 'sum.ktn')
+        for arguments, expected in [([], 0), (['10', '-3', '+5'], 12),
+                                    (['0008', '2'], 10),
+                                    (['9223372036854775807', '-9223372036854775808'], -1)]:
+            result = run(args=[example, *arguments])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{expected}\n')
+        for arguments, message in [(['12oops'], 'invalid integer string'),
+                                   (['9223372036854775807', '1'], 'integer overflow')]:
+            result = run(args=[example, *arguments])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

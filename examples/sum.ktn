@@ -1,0 +1,9 @@
+// Sum decimal integer arguments. No arguments produces zero.
+// Run: ./kitten examples/sum.ktn 10 -3 +5
+0 0
+arg-count {
+    dup arg parse-int    // total index value
+    rot + swap          // new-total index
+    1 +                 // new-total next-index
+} times
+drop say

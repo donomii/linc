@@ -116,10 +116,18 @@ static bool integer_token(const char *s) {
     for (; *s; ++s) if (!isdigit((unsigned char)*s)) return false;
     return true;
 }
+static bool parse_integer(const char *text, int64_t *result) {
+    if (!integer_token(text)) return false;
+    errno = 0;
+    intmax_t number = strtoimax(text, NULL, 10);
+    if (errno == ERANGE || number < INT64_MIN || number > INT64_MAX) return false;
+    *result = (int64_t)number;
+    return true;
+}
 static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
-    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", NULL
+    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -212,11 +220,9 @@ static Node *parse_sequence(Parser *p, unsigned depth) {
                 continue;
             }
             if (integer_token(name)) {
-                errno = 0;
-                intmax_t number = strtoimax(name, NULL, 10);
-                if (errno == ERANGE || number < INT64_MIN || number > INT64_MAX)
-                    fail("integer literal out of range");
-                node->value = (Value){.type = INTEGER, .as.integer = (int64_t)number};
+                int64_t number;
+                if (!parse_integer(name, &number)) fail("integer literal out of range");
+                node->value = (Value){.type = INTEGER, .as.integer = number};
             } else if (!strcmp(name, "true") || !strcmp(name, "false")) {
                 node->value = (Value){.type = BOOLEAN, .as.boolean = !strcmp(name, "true")};
             } else {
@@ -348,6 +354,12 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "parse-int")) {
+        const char *text = pop_type(STRING).as.string;
+        int64_t number;
+        if (!parse_integer(text, &number))
+            fail("invalid integer string: expected signed 64-bit decimal");
+        push((Value){.type = INTEGER, .as.integer = number});
     } else if (!strcmp(name, "arg-count")) {
         push((Value){.type = INTEGER, .as.integer = program_argc});
     } else if (!strcmp(name, "arg")) {

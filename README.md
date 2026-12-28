@@ -45,6 +45,19 @@ arguments are never evaluated as source. Everything after the program is data,
 including `--help`, `-e`, and `--`. An index outside `0 <= index < arg-count` is
 a runtime error. Use explicit `-` to pass arguments to a program read from stdin.
 
+Use `parse-int` to turn an argument or other string into a signed 64-bit integer:
+
+```sh
+./kitten -e '0 arg parse-int 2 * say' 21     # 42
+./kitten examples/sum.ktn 10 -3 +5           # 12
+```
+
+Parsing requires one or more ASCII decimal digits, optionally preceded by `+`
+or `-`. Leading zeroes are allowed and always mean decimal. Empty strings,
+whitespace, trailing text, decimal points, base prefixes, and values outside
+`-9223372036854775808` through `9223372036854775807` are runtime errors. Conversion
+consumes the string and produces an integer; it never evaluates text as code.
+
 ## A small language
 
 ```kitten
@@ -96,6 +109,7 @@ changes them.
 | `and or` | `boolean boolean -- boolean`; eager boolean operations |
 | `arg-count` | `-- integer`; number of program arguments |
 | `arg` | `index -- string`; retrieve a program argument (zero-based) |
+| `parse-int` | `string -- integer`; parse a complete signed decimal integer |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
