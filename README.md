@@ -58,6 +58,20 @@ whitespace, trailing text, decimal points, base prefixes, and values outside
 `-9223372036854775808` through `9223372036854775807` are runtime errors. Conversion
 consumes the string and produces an integer; it never evaluates text as code.
 
+Use `try-parse-int` when invalid input should be handled by the program. It uses
+the same decimal syntax and range, but returns `integer true` on success or
+`0 false` on malformed or out-of-range input, with the boolean on top. Conversion
+failure does not print a diagnostic or stop execution. Test the flag to
+distinguish a valid zero from a failed conversion:
+
+```kitten
+"42" try-parse-int { 2 * say } { drop "invalid number" say } if
+```
+
+`./kitten examples/sum-valid.ktn 10 invalid -3` prints `7` by skipping invalid
+arguments. Stack underflow, non-string operands, and arithmetic overflow remain
+runtime errors; `try-parse-int` does not catch unrelated errors.
+
 ## A small language
 
 ```kitten
@@ -110,6 +124,7 @@ changes them.
 | `arg-count` | `-- integer`; number of program arguments |
 | `arg` | `index -- string`; retrieve a program argument (zero-based) |
 | `parse-int` | `string -- integer`; parse a complete signed decimal integer |
+| `try-parse-int` | `string -- integer boolean`; parse, or return `0 false` |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
 | `concat` | `left right -- string`; concatenate two strings in that order |

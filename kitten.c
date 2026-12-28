@@ -137,7 +137,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "concat", "read-file", "write-file", NULL
+    "byte-length", "byte-at", "concat", "read-file", "write-file", "try-parse-int", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -403,12 +403,15 @@ static void run_word(const char *name, unsigned depth) {
         if (index < 0 || (uint64_t)index >= strlen(text))
             fail("byte index out of range");
         push((Value){.type = INTEGER, .as.integer = (unsigned char)text[index]});
-    } else if (!strcmp(name, "parse-int")) {
+    } else if (!strcmp(name, "parse-int") || !strcmp(name, "try-parse-int")) {
         const char *text = pop_type(STRING).as.string;
-        int64_t number;
-        if (!parse_integer(text, &number))
+        int64_t number = 0;
+        bool success = parse_integer(text, &number);
+        bool recoverable = !strcmp(name, "try-parse-int");
+        if (!success && !recoverable)
             fail("invalid integer string: expected signed 64-bit decimal");
         push((Value){.type = INTEGER, .as.integer = number});
+        if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = success});
     } else if (!strcmp(name, "arg-count")) {
         push((Value){.type = INTEGER, .as.integer = program_argc});
     } else if (!strcmp(name, "arg")) {

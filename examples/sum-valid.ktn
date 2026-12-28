@@ -1,0 +1,10 @@
+// Sum valid decimal integer arguments, skipping malformed or out-of-range ones.
+// Run: ./kitten examples/sum-valid.ktn 10 invalid -3
+// Output: 7. Overflow in the accumulated sum remains an error.
+0 0
+arg-count {
+    dup arg try-parse-int           // total index value success
+    { rot + swap } { drop } if      // updated-total index
+    1 +
+} times
+drop say

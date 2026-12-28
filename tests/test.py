@@ -220,6 +220,44 @@ class LanguageTests(unittest.TestCase):
             self.bad(f'{value} parse-int', 'expected string')
         self.bad('define parse-int {}', 'invalid or reserved')
 
+    def test_try_parse_int(self):
+        for text, expected in [('0', 0), ('-0', 0), ('+0009', 9), ('-42', -42),
+                               ('-9223372036854775808', -(2**63)),
+                               ('9223372036854775807', 2**63 - 1)]:
+            with self.subTest(text=text):
+                self.ok(f'"{text}" try-parse-int .s', f'{expected} true\n')
+        for text in ['', '+', '-', ' 1', '1 ', '\t1', '1\n', '1x', '1.0',
+                     '1e2', '0x10', '1_000', '--1', '１２', '9' * 1000,
+                     '9223372036854775808', '-9223372036854775809']:
+            with self.subTest(text=text[:40]):
+                result = run(args=['-e', '0 arg try-parse-int .s', text])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '0 false\n')
+                self.assertEqual(result.stderr, '')
+        self.ok('"21" dup try-parse-int { 2 * } { drop -1 } if say say', '42\n21\n')
+        self.ok('"123" try-parse-int drop say "bad" try-parse-int '
+                '{ say } { drop "invalid" say } if', '123\ninvalid\n')
+
+    def test_try_parse_int_errors(self):
+        self.bad('try-parse-int', 'stack underflow')
+        for value in ['42', 'true', '{}']:
+            self.bad(f'{value} try-parse-int', 'expected string')
+        self.bad('define try-parse-int {}', 'invalid or reserved')
+
+    def test_sum_valid_example(self):
+        example = str(ROOT / 'examples' / 'sum-valid.ktn')
+        for arguments, expected in [([], 0), (['10', 'invalid', '-3'], 7),
+                                    (['0', '', '9223372036854775808', '+2'], 2),
+                                    (['bad', ' 4', '１２'], 0),
+                                    (['-9223372036854775808', '9223372036854775807'], -1)]:
+            result = run(args=[example, *arguments])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{expected}\n')
+            self.assertEqual(result.stderr, '')
+        result = run(args=[example, '9223372036854775807', '1'])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('integer overflow', result.stderr)
+
     def test_sum_example(self):
         example = str(ROOT / 'examples' / 'sum.ktn')
         for arguments, expected in [([], 0), (['10', '-3', '+5'], 12),
