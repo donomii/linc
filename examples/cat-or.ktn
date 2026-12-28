@@ -1,0 +1,6 @@
+// Print a NUL-free file, or the supplied fallback text if reading fails.
+// Run: ./kitten examples/cat-or.ktn settings.txt "default settings"
+0 arg try-read-file
+{ print }
+{ drop 1 arg print }
+if

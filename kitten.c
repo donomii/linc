@@ -137,7 +137,8 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file", "try-parse-int", NULL
+    "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file",
+    "try-parse-int", "try-read-file", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -303,7 +304,7 @@ static bool equal(Value a, Value b) {
     return false;
 }
 static void execute(Node *node, unsigned depth);
-static char *read_text(FILE *input, size_t limit, const char *kind);
+static char *read_text(FILE *input, size_t limit, const char *kind, bool recoverable);
 static void run_word(const char *name, unsigned depth) {
     if (!strcmp(name, "dup")) { need(1); push(stack[stack_size - 1]); }
     else if (!strcmp(name, "drop")) { need(1); --stack_size; }
@@ -377,13 +378,18 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
-    } else if (!strcmp(name, "read-file")) {
+    } else if (!strcmp(name, "read-file") || !strcmp(name, "try-read-file")) {
         const char *path = pop_type(STRING).as.string;
+        bool recoverable = !strcmp(name, "try-read-file");
         FILE *input = fopen(path, "rb");
-        if (!input) fail("cannot open file '%s': %s", path, strerror(errno));
-        char *text = read_text(input, STRING_LIMIT, "file");
-        if (fclose(input)) fail("cannot close file '%s': %s", path, strerror(errno));
-        push((Value){.type = STRING, .as.string = text});
+        if (!input && !recoverable) fail("cannot open file '%s': %s", path, strerror(errno));
+        char *text = input ? read_text(input, STRING_LIMIT, "file", recoverable) : NULL;
+        if (input && fclose(input)) {
+            if (!recoverable) fail("cannot close file '%s': %s", path, strerror(errno));
+            text = NULL;
+        }
+        push((Value){.type = STRING, .as.string = text ? text : ""});
+        if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = text != NULL});
     } else if (!strcmp(name, "write-file")) {
         const char *path = pop_type(STRING).as.string;
         const char *text = pop_type(STRING).as.string;
@@ -468,15 +474,24 @@ static void execute(Node *node, unsigned depth) {
         else push(node->value);
     }
 }
-static char *read_text(FILE *input, size_t limit, const char *kind) {
+static char *read_text(FILE *input, size_t limit, const char *kind, bool recoverable) {
     char *text = allocate(limit + 2);
     size_t length = 0, got;
     while ((got = fread(text + length, 1, limit + 1 - length, input))) {
         length += got;
-        if (length > limit) fail("%s exceeds %zu byte limit", kind, limit);
+        if (length > limit) {
+            if (recoverable) return NULL;
+            fail("%s exceeds %zu byte limit", kind, limit);
+        }
     }
-    if (ferror(input)) fail("cannot read %s: %s", kind, strerror(errno));
-    if (memchr(text, '\0', length)) fail("NUL byte in %s", kind);
+    if (ferror(input)) {
+        if (recoverable) return NULL;
+        fail("cannot read %s: %s", kind, strerror(errno));
+    }
+    if (memchr(text, '\0', length)) {
+        if (recoverable) return NULL;
+        fail("NUL byte in %s", kind);
+    }
     return text;
 }
 static void usage(FILE *out) {
@@ -506,7 +521,7 @@ int main(int argc, char **argv) {
             input = fopen(filename, "rb");
             if (!input) fail("cannot open file: %s", strerror(errno));
         }
-        source = read_text(input, SOURCE_LIMIT, "source");
+        source = read_text(input, SOURCE_LIMIT, "source", false);
         if (input != stdin && fclose(input)) fail("cannot close input file");
     } else { usage(stderr); return 2; }
     program_argc = argc - first_arg;

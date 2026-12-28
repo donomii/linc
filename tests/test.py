@@ -475,6 +475,76 @@ class LanguageTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn('cannot read file', result.stderr)
 
+    def test_try_read_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            for content in [b'', b'hello\r\n', '猫'.encode('utf-8'), b'\x80\xff',
+                            b'x' * (1024 * 1024)]:
+                with self.subTest(length=len(content)):
+                    path.write_bytes(content)
+                    result = subprocess.run(
+                        [BINARY, '-e', '0 arg try-read-file say print', str(path)],
+                        capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, b'true\n' + content)
+                    self.assertEqual(result.stderr, b'')
+
+    def test_try_read_file_failures(self):
+        self.bad('try-read-file', 'stack underflow')
+        self.bad('42 try-read-file', 'expected string')
+        self.bad('define try-read-file {}', 'invalid or reserved')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            good = Path(directory) / 'good.txt'
+            good.write_text('still running', encoding='utf-8')
+            for content in [None, b'before\x00after', b'x' * (1024 * 1024 + 1)]:
+                if content is not None:
+                    path.write_bytes(content)
+                result = run(args=['-e', '0 arg try-read-file say byte-length say '
+                                   '1 arg read-file say', str(path), str(good)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'false\n0\nstill running\n')
+                self.assertEqual(result.stderr, '')
+            if sys.platform.startswith('linux'):
+                result = run(args=['-e', '0 arg try-read-file say byte-length say', directory])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, 'false\n0\n')
+                self.assertEqual(result.stderr, '')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'requires Unix descriptor limits')
+    def test_try_read_file_closes_failed_reads(self):
+        import resource
+
+        def limit_descriptors():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (32, 32))
+
+        with tempfile.TemporaryDirectory() as directory:
+            bad = Path(directory) / 'bad.txt'
+            good = Path(directory) / 'good.txt'
+            bad.write_bytes(b'\x00')
+            good.write_text('ok', encoding='utf-8')
+            # More failures than available descriptors must not prevent a later open.
+            result = subprocess.run(
+                [BINARY, '-e', '64 { 0 arg try-read-file drop drop } times '
+                 '1 arg read-file say', str(bad), str(good)],
+                text=True, capture_output=True, timeout=10, preexec_fn=limit_descriptors)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, 'ok\n')
+            self.assertEqual(result.stderr, '')
+
+    def test_cat_or_example(self):
+        example = str(ROOT / 'examples' / 'cat-or.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'input.txt'
+            for content, expected in [(None, 'fallback'), ('', ''), ('hello', 'hello'),
+                                      ('bad\x00data', 'fallback')]:
+                if content is not None:
+                    path.write_text(content, encoding='utf-8')
+                result = run(args=[example, str(path), 'fallback'])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                self.assertEqual(result.stderr, '')
+
     def test_write_file(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'output 猫.txt'

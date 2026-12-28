@@ -131,6 +131,7 @@ changes them.
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
+| `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
@@ -216,9 +217,25 @@ never evaluated as source. For example:
 Reads are limited to 1 MiB and reject embedded NUL bytes; other bytes, including
 non-UTF-8 data, are preserved. Open, read, close, size, and NUL errors stop the
 program with a diagnostic at the `read-file` word. No partial string is returned.
-The initial reader reserves a 1 MiB buffer per read, retained until process exit
-and charged to the arena budget even for small files. Streaming and recoverable
-I/O errors remain future work.
+The initial reader reserves a 1 MiB buffer per opened file, retained until process
+exit and charged to the arena budget even for small files or failed reads.
+
+`try-read-file` uses the same reading rules, but returns `contents true` on success
+or `"" false` on an open, read, close, size, or NUL error. The boolean is on top;
+check it to distinguish a successfully read empty file from a failed read. These
+failures produce no diagnostic, expose no partial contents, and let the program
+continue. Any opened file is closed before returning, including after a failed
+read. The flag does not distinguish failure causes. For example:
+
+```kitten
+"settings.txt" try-read-file { print } { drop "using defaults" say } if
+```
+
+Run `./kitten examples/cat-or.ktn settings.txt "default settings"` to print a
+file's contents or fallback text without adding a newline. Stack underflow,
+non-string paths, allocation failures, and other resource limits remain fatal;
+`try-read-file` does not catch unrelated errors. Streaming and recoverable writes
+remain future work.
 
 `write-file` consumes a contents string followed by a path string. It creates the
 file or truncates an existing file, writes the bytes in binary mode without an
