@@ -78,8 +78,8 @@ define factorial {
 ```
 
 Values are signed 64-bit decimal integers, `true`/`false`, strings, and `{ ... }`
-quotations. Strings accept UTF-8 bytes and the escapes `\n`, `\r`, `\t`, `\"`,
-and `\\`; strings have no embedded NUL support. `//` starts a line comment
+quotations. Strings store bytes (including UTF-8) and accept the escapes `\n`,
+`\r`, `\t`, `\"`, and `\\`; strings have no embedded NUL support. `//` starts a line comment
 outside strings. Separate words with whitespace; braces and quotes are delimiters.
 
 Definitions use `define name { body }` at top level. Names start with an ASCII
@@ -110,6 +110,8 @@ changes them.
 | `arg-count` | `-- integer`; number of program arguments |
 | `arg` | `index -- string`; retrieve a program argument (zero-based) |
 | `parse-int` | `string -- integer`; parse a complete signed decimal integer |
+| `byte-length` | `string -- integer`; count bytes in a string |
+| `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
@@ -119,6 +121,22 @@ zero; remainder has the dividend's sign. Overflow and division by zero are
 errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:
 integers are not implicitly truthy. String equality compares bytes. Comparing
 two quotations is an error; quotations print as `<quotation>`.
+
+`byte-length` and `byte-at` inspect immutable strings without changing them:
+
+```kitten
+"Cat" byte-length say             // 3
+"Cat" 0 byte-at say               // 67
+"猫" byte-length say              // 3 (UTF-8 bytes, not character count)
+```
+
+Indexes must satisfy `0 <= index < byte-length`; negative indexes, the index at
+the end of the string, and every index into an empty string are runtime errors.
+The terminating NUL is not part of the string and cannot be read. These words
+do not decode or validate UTF-8: each byte is returned as an unsigned integer.
+`./kitten examples/bytes.ktn Cat` demonstrates iterating over an argument's bytes.
+The current NUL-terminated representation scans the string to determine its
+length for either operation; repeated indexing is not yet optimized.
 
 ## Errors and current limits
 

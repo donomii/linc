@@ -234,6 +234,42 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(message, result.stderr)
 
+    def test_string_bytes(self):
+        self.ok('"" byte-length say "Cat" byte-length say', '0\n3\n')
+        self.ok('"Cat" 0 byte-at say "Cat" 2 byte-at say', '67\n116\n')
+        self.ok('"猫" dup byte-length say dup 0 byte-at say say', '3\n231\n猫\n')
+        self.ok('"a\\nb" 1 byte-at say "\\t" byte-length say', '10\n1\n')
+        # Byte values must remain unsigned even when plain C char is signed.
+        result = subprocess.run([BINARY], input=b'"\x80\xff" dup byte-length say '
+                                b'dup 0 byte-at say 1 byte-at say',
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b'2\n128\n255\n')
+
+    def test_string_byte_errors(self):
+        for source, message in [
+            ('byte-length', 'stack underflow'), ('1 byte-length', 'expected string'),
+            ('byte-at', 'stack underflow'), ('0 byte-at', 'stack underflow'),
+            ('"x" true byte-at', 'expected integer'), ('1 0 byte-at', 'expected string'),
+            ('define byte-length {}', 'invalid or reserved'),
+            ('define byte-at {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for text, index in [('', 0), ('x', -1), ('x', 1), ('猫', 3),
+                            ('x', -(2**63)), ('x', 2**63 - 1)]:
+            result = run(args=['-e', f'0 arg {index}\nbyte-at', text])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('<command>:2:1: error: byte index out of range', result.stderr)
+
+    def test_bytes_example(self):
+        for text in ['', 'Cat', 'two words', '猫', 'é', 'e\u0301', '\t\n']:
+            with self.subTest(text=text):
+                result = run(args=[str(ROOT / 'examples' / 'bytes.ktn'), text])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = ''.join(f'{byte}\n' for byte in text.encode('utf-8'))
+                self.assertEqual(result.stdout, expected)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

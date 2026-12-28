@@ -1,0 +1,9 @@
+// Print each byte of the first argument as a decimal integer.
+// Run: ./kitten examples/bytes.ktn Cat
+// Output: 67, 97, and 116, each on its own line.
+0 arg 0                         // text index
+over byte-length {
+    over over byte-at say        // text index
+    1 +
+} times
+drop drop

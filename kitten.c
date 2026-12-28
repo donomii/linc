@@ -127,7 +127,8 @@ static bool parse_integer(const char *text, int64_t *result) {
 static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
-    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", NULL
+    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
+    "byte-length", "byte-at", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -354,6 +355,16 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "byte-length")) {
+        size_t length = strlen(pop_type(STRING).as.string);
+        if (length > INT64_MAX) fail("string length out of range");
+        push((Value){.type = INTEGER, .as.integer = (int64_t)length});
+    } else if (!strcmp(name, "byte-at")) {
+        int64_t index = pop_type(INTEGER).as.integer;
+        const char *text = pop_type(STRING).as.string;
+        if (index < 0 || (uint64_t)index >= strlen(text))
+            fail("byte index out of range");
+        push((Value){.type = INTEGER, .as.integer = (unsigned char)text[index]});
     } else if (!strcmp(name, "parse-int")) {
         const char *text = pop_type(STRING).as.string;
         int64_t number;
