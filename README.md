@@ -116,6 +116,7 @@ changes them.
 | `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
 | `if` | `boolean then else -- ...`; execute one of two quotations |
 | `times` | `count quotation -- ...`; repeat a nonnegative number of times |
+| `while` | `condition body -- ...`; test a quotation before each body execution |
 | `+ - * / %` | `integer integer -- integer` |
 | `< <= > >=` | `integer integer -- boolean` |
 | `= !=` | `a b -- boolean`; scalar equality, different types compare unequal |
@@ -139,6 +140,20 @@ zero; remainder has the dividend's sign. Overflow and division by zero are
 errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:
 integers are not implicitly truthy. String equality compares bytes. Comparing
 two quotations is an error; quotations print as `<quotation>`.
+
+`while` consumes two quotations. It runs the condition, consumes its top boolean,
+and runs the body if that boolean is `true`; then it checks again. A `false`
+condition ends the loop without running the body. Other changes made by the
+condition remain on the stack, including on the final false check. The condition
+must leave a boolean on top; an empty stack or another type is a runtime error.
+
+```kitten
+3 { dup 0 > } { dup say 1 - } while drop   // prints 3, 2, 1
+```
+
+Iterations do not accumulate call depth. The execution step limit still applies,
+so a condition that never becomes false eventually stops with an error.
+`./kitten examples/sum-to.ktn 1000` prints `500500`, the sum from 1 through 1000.
 
 `byte-length` and `byte-at` inspect immutable strings without changing them:
 
@@ -214,8 +229,9 @@ Unprinted stack values are discarded at exit.
 
 The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions at
 256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
-Every executed token and every `times` iteration consumes a step, even for empty
-quotations. These are explicit prototype limits, not a sandbox for hostile code.
+Every executed token, every `times` iteration, and every `while` condition check
+(including the final false check) consumes a step, even for empty quotations.
+These are explicit prototype limits, not a sandbox for hostile code.
 All parsed objects and constructed strings live for the program's duration and
 are freed at exit; there is no garbage collector yet. Dropping a string does not
 reclaim its allocation. Arena allocations are capped at 128 MiB in total,

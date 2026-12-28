@@ -134,7 +134,7 @@ static bool parse_integer(const char *text, int64_t *result) {
     return true;
 }
 static const char *const builtin_names[] = {
-    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
+    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
     "byte-length", "byte-at", "concat", "read-file", "write-file", "try-parse-int", NULL
@@ -340,6 +340,18 @@ static void run_word(const char *name, unsigned depth) {
         for (int64_t i = 0; i < count; ++i) {
             error_line = line; error_column = column;
             tick(); /* Empty quotations also consume the execution budget. */
+            execute(body, depth + 1);
+        }
+    } else if (!strcmp(name, "while")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        Node *condition = pop_type(QUOTATION).as.quotation;
+        size_t line = error_line, column = error_column;
+        for (;;) {
+            error_line = line; error_column = column;
+            tick(); /* Charge every condition check, even an empty quotation. */
+            execute(condition, depth + 1);
+            error_line = line; error_column = column;
+            if (!pop_type(BOOLEAN).as.boolean) break;
             execute(body, depth + 1);
         }
     } else if (strlen(name) == 1 && strchr("+-*/%", *name)) {

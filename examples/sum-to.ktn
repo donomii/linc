@@ -1,0 +1,7 @@
+// Sum the positive integers through the supplied limit; nonpositive limits give 0.
+// Run: ./kitten examples/sum-to.ktn 1000
+0 0 arg parse-int                  // total, remaining
+{ dup 0 > }
+{ dup rot + swap 1 - }             // add remaining to total, then decrement it
+while
+drop say

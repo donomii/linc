@@ -88,6 +88,40 @@ class LanguageTests(unittest.TestCase):
         self.ok('5 { 1 + } dup dip call say', '7\n')
         self.ok('{} call {{ 42 }} call call say', '42\n')
 
+    def test_while(self):
+        self.ok('3 { dup 0 > } { dup say 1 - } while say', '3\n2\n1\n0\n')
+        self.ok('"kept" { false } { unknown } while say', 'kept\n')
+        self.ok('true {} { false } while .s', '\n')
+        self.ok('0 { 1 + dup 3 < } {} while say', '3\n')
+        self.ok('define countdown { { dup 0 > } { 1 - } while } '
+                '1000 countdown say', '0\n')
+        self.ok('2 { dup 0 > } { 2 { dup 0 > } { 1 - } while drop 1 - } '
+                'while say', '0\n')
+
+    def test_while_errors(self):
+        for source, message in [
+            ('while', 'stack underflow'), ('{} while', 'stack underflow'),
+            ('{} 1 while', 'expected quotation'), ('1 {} while', 'expected quotation'),
+            ('{} {}\nwhile', '<stdin>:2:1: error: stack underflow'),
+            ('{ 1 } {}\nwhile', '<stdin>:2:1: error: expected boolean'),
+            ('{\nunknown\n} {} while', '<stdin>:2:1: error: unknown word'),
+            ('{ true } {\nunknown\n} while', '<stdin>:2:1: error: unknown word'),
+            ('{ true } {} while', 'execution step limit'),
+            ('define while {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+
+    def test_sum_to_example(self):
+        example = str(ROOT / 'examples' / 'sum-to.ktn')
+        for limit in [-3, 0, 1, 10, 1000]:
+            with self.subTest(limit=limit):
+                result = run(args=[example, str(limit)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                expected = limit * (limit + 1) // 2 if limit > 0 else 0
+                self.assertEqual(result.stdout, f'{expected}\n')
+                self.assertEqual(result.stderr, '')
+
     def test_definitions_and_examples(self):
         self.ok('9 square say define square { dup * }', '81\n')
         self.ok('define a { b } define b { 4 } a say', '4\n')
