@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""Black-box language and CLI regression tests; Python standard library only."""
+import os
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else './kitten').resolve())
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def run(source=None, args=()):
+    return subprocess.run([BINARY, *args], input=source, text=True,
+                          capture_output=True, timeout=10)
+
+
+class LanguageTests(unittest.TestCase):
+    def ok(self, source, expected):
+        result = run(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, expected)
+        self.assertEqual(result.stderr, '')
+
+    def bad(self, source, message):
+        result = run(source)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(message, result.stderr)
+        self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_literals_and_comments(self):
+        self.ok('42 say -7 say +2 say true say false say // comment\n',
+                '42\n-7\n2\ntrue\nfalse\n')
+        self.ok('8 2 / say//adjacent comment\n3 say', '4\n3\n')
+        self.ok('"a\\nb\\t\\\"\\\\" say', 'a\nb\t"\\\n')
+        self.ok('"猫" print "" say', '猫\n')
+        self.ok('// no final newline', '')
+
+    def test_stack_words(self):
+        self.ok('1 2 swap .s over .s rot .s drop dup .s',
+                '2 1\n2 1 2\n1 2 2\n1 2 2\n')
+        self.ok('.s', '\n')
+
+    def test_arithmetic_and_logic(self):
+        self.ok('7 3 + say 7 3 - say 7 3 * say 7 3 / say 7 3 % say',
+                '10\n4\n21\n2\n1\n')
+        self.ok('-7 3 / say -7 3 % say', '-2\n-1\n')
+        self.ok('2 3 < say 3 3 <= say 4 3 > say 3 3 >= say', 'true\n' * 4)
+        self.ok('true not say true false and say true false or say',
+                'false\nfalse\ntrue\n')
+        self.ok('"a" "a" = say 1 true = say 2 3 != say', 'true\nfalse\ntrue\n')
+        self.ok('0 -9223372036854775808 * say', '0\n')
+
+    def test_generated_integer_arithmetic(self):
+        # Independent Python integer oracle, including every sign combination.
+        rng = random.Random(0)
+        cases = [(rng.randint(-10**8, 10**8), rng.randint(-10**8, 10**8))
+                 for _ in range(100)]
+        source, expected = [], []
+        for a, b in cases:
+            for op, value in [('+', a + b), ('-', a - b), ('*', a * b)]:
+                source.append(f'{a} {b} {op} say')
+                expected.append(str(value))
+        self.ok('\n'.join(source), '\n'.join(expected) + '\n')
+
+    def test_integer_boundaries(self):
+        lo, hi = -(2**63), 2**63 - 1
+        values = [lo, lo + 1, -2, -1, 0, 1, 2, hi - 1, hi]
+        for a in values:
+            for b in values:
+                for op, value in [('+', a + b), ('-', a - b), ('*', a * b)]:
+                    with self.subTest(a=a, b=b, op=op):
+                        if lo <= value <= hi:
+                            self.ok(f'{a} {b} {op} say', f'{value}\n')
+                        else:
+                            self.bad(f'{a} {b} {op}', 'integer overflow')
+        for op in ['/', '%']:
+            self.bad(f'{lo} -1 {op}', 'integer overflow')
+            self.bad(f'1 0 {op}', 'division by zero')
+
+    def test_combinators(self):
+        self.ok('{ 6 7 * } call say', '42\n')
+        self.ok('10 "saved" { 2 * } dip say say', 'saved\n20\n')
+        self.ok('true { 1 } { unknown } if say false { unknown } { 2 } if say', '1\n2\n')
+        self.ok('0 10 { 1 + } times say 0 { unknown } times', '10\n')
+        self.ok('5 { 1 + } dup dip call say', '7\n')
+        self.ok('{} call {{ 42 }} call call say', '42\n')
+
+    def test_definitions_and_examples(self):
+        self.ok('9 square say define square { dup * }', '81\n')
+        self.ok('define a { b } define b { 4 } a say', '4\n')
+        for path, expected in [('factorial.ktn', '3628800\n'),
+                               ('combinators.ktn', '144\nsaved\n20\n7\n10\n')]:
+            result = run(args=[str(ROOT / 'examples' / path)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, expected)
+
+    def test_runtime_errors(self):
+        for source, message in [
+            ('+', 'stack underflow'), ('swap', 'stack underflow'),
+            ('true 1 +', 'expected integer'), ('1 call', 'expected quotation'),
+            ('1 {} {} if', 'expected boolean'), ('-1 {} times', 'nonnegative'),
+            ('missing', "unknown word 'missing'"), ('{} {} =', 'quotation equality'),
+            ('true 1 and', 'expected boolean'), ('{} dip', 'stack underflow'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        result = run('1\n  missing')
+        self.assertIn('<stdin>:2:3: error:', result.stderr)
+        self.bad('define forever { forever } forever', 'call depth limit')
+        self.bad('1000001 {} times', 'execution step limit')
+        self.bad('0 4096 { dup } times', 'stack overflow')
+
+    def test_parse_errors(self):
+        for source, message in [
+            ('}', "unexpected '}'"), ('{', "expected '}'"),
+            ('"no end', 'unterminated string'), ('"bad\\q"', 'unknown string escape'),
+            ('9223372036854775808', 'integer literal out of range'),
+            ('-9223372036854775809', 'integer literal out of range'),
+            ('define x 3', "expected '{'"), ('define 123 {}', 'invalid or reserved'),
+            ('define dup {}', 'invalid or reserved'), ('define true {}', 'invalid or reserved'),
+            ('define x {} define x {}', 'duplicate definition'),
+            ('{ define x {} }', 'only allowed at top level'),
+            ('\x00', 'NUL byte'), ('{' * 257 + '}' * 257, 'quotation nesting limit'),
+            (' '.join(f'define w{i} {{}}' for i in range(257)), 'too many definitions'),
+        ]:
+            with self.subTest(source=source[:80]):
+                self.bad(source, message)
+        result = run('"must not print" say {')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, '')  # Parsing finishes before execution.
+        self.bad(' ' * (1024 * 1024 + 1), 'source exceeds')
+        self.ok(' ' * (1024 * 1024), '')
+
+    def test_cli(self):
+        result = run(args=['-e', '6 7 * say'])
+        self.assertEqual((result.returncode, result.stdout), (0, '42\n'))
+        self.assertEqual(run('3 say', ['-']).stdout, '3\n')
+        self.assertEqual(run(args=['--help']).returncode, 0)
+        for args in [['-e'], ['--unknown'], ['one', 'two']]:
+            self.assertEqual(run(args=args).returncode, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            result = run(args=[str(Path(directory) / 'missing.ktn')])
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('cannot open file', result.stderr)
+        if os.path.exists('/dev/full'):
+            with open('/dev/full', 'w') as output:
+                result = subprocess.run([BINARY, '-e', '42 say'], stdout=output,
+                                        stderr=subprocess.PIPE, text=True, timeout=10)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn('cannot write standard output', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

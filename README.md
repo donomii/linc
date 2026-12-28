@@ -1,0 +1,143 @@
+# Linc — a Kitten-inspired language in C
+
+A small, original implementation of a concatenative language: values go on a
+stack, words transform that stack, and quotations let programs compose other
+programs. The interpreter, parser, and runtime are all in **`kitten.c`** and need
+only a C11 compiler and the C standard library.
+
+This is a proof of concept toward a useful new version of Kitten. It is **not
+source-compatible with upstream Kitten**: this first milestone uses postfix
+operators and runtime type checks, and omits type signatures, infix syntax,
+permissions/effects, modules, and native compilation.
+
+## Build and run
+
+```sh
+make
+./kitten -e '6 7 * say'
+./kitten examples/factorial.ktn
+printf '"hello" say\n' | ./kitten
+```
+
+Or build directly, without Make:
+
+```sh
+cc -std=c11 -O2 -Wall -Wextra -Wpedantic kitten.c -o kitten
+```
+
+`kitten FILE` executes a file; `kitten -e PROGRAM` executes text. With no argument
+or `-`, it reads standard input until EOF. This is batch input, not yet a REPL.
+Use `./kitten ./-filename` for a filename beginning with `-`.
+
+## A small language
+
+```kitten
+// A named word composes two existing words.
+define square { dup * }
+12 square say                         // 144
+
+// Quotations are immutable values, executed by combinators.
+10 "saved" { 2 * } dip say say        // saved, then 20
+true { "yes" } { "no" } if say       // yes
+0 10 { 1 + } times say                // 10
+
+// Recursion and forward references work.
+define factorial {
+    dup 1 <= { drop 1 } { dup 1 - factorial * } if
+}
+10 factorial say                     // 3628800
+```
+
+Values are signed 64-bit decimal integers, `true`/`false`, strings, and `{ ... }`
+quotations. Strings accept UTF-8 bytes and the escapes `\n`, `\r`, `\t`, `\"`,
+and `\\`; strings have no embedded NUL support. `//` starts a line comment
+outside strings. Separate words with whitespace; braces and quotes are delimiters.
+
+Definitions use `define name { body }` at top level. Names start with an ASCII
+letter or `_` and continue with letters, digits, `_`, or `-`. Duplicate names and
+reserved names are rejected. The entire input is parsed and its definitions
+registered before execution, so a later definition can be called earlier.
+
+Stack effects below show the bottom of the consumed portion at the left; the
+rightmost value is on top. Other stack values remain in place unless a quotation
+changes them.
+
+| Word | Stack effect / behavior |
+| --- | --- |
+| `dup` | `a -- a a` |
+| `drop` | `a --` |
+| `swap` | `a b -- b a` |
+| `over` | `a b -- a b a` |
+| `rot` | `a b c -- b c a` |
+| `call` | `quotation -- ...`; execute quotation |
+| `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
+| `if` | `boolean then else -- ...`; execute one of two quotations |
+| `times` | `count quotation -- ...`; repeat a nonnegative number of times |
+| `+ - * / %` | `integer integer -- integer` |
+| `< <= > >=` | `integer integer -- boolean` |
+| `= !=` | `a b -- boolean`; scalar equality, different types compare unequal |
+| `not` | `boolean -- boolean` |
+| `and or` | `boolean boolean -- boolean`; eager boolean operations |
+| `say` | `a --`; print value and newline |
+| `print` | `a --`; print value without newline |
+| `.s` | Print the stack from bottom to top without changing it |
+
+Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates toward
+zero; remainder has the dividend's sign. Overflow and division by zero are
+errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:
+integers are not implicitly truthy. String equality compares bytes. Comparing
+two quotations is an error; quotations print as `<quotation>`.
+
+## Errors and current limits
+
+Errors include a filename, line, and column on stderr and return status 1. Invalid
+CLI arguments return 2. Success returns 0. Syntax errors prevent all execution;
+runtime errors stop at the failing word, but earlier output is not rolled back.
+Unprinted stack values are discarded at exit.
+
+The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions at
+256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
+Every executed token and every `times` iteration consumes a step, even for empty
+quotations. These are explicit prototype limits, not a sandbox for hostile code.
+All parsed objects live for the program's duration and are freed at exit; there
+is no garbage collector yet. Definitions and quotations share immutable objects.
+
+There are no language-level file operations or networking yet. Reading a source
+file and writing standard output are the first I/O capabilities.
+
+## Tests
+
+```sh
+make test       # Python 3 standard library; black-box language and CLI tests
+make sanitize   # same suite with AddressSanitizer and UndefinedBehaviorSanitizer
+```
+
+The sanitizer target requires compiler sanitizer runtimes. Tests exercise
+combinators, recursion, CLI input, diagnostics, resource limits, and checked
+arithmetic against an independent Python integer oracle. CI runs both targets.
+
+## Next small milestones
+
+1. Improve diagnostics, add a persistent REPL, and expose program arguments.
+2. Add byte/string operations and collections with clear ownership rules.
+3. Add explicit file read/write operations and recoverable I/O errors.
+4. Introduce stack-effect checking for definitions and quotation combinators.
+5. Add modules and a standard vocabulary written in the language.
+6. Add a small POSIX networking layer with explicit resource lifetime and tests
+   against local loopback servers.
+7. Revisit the execution engine and native compilation after semantics stabilize.
+
+Each milestone should be split into small, tested commits with working examples.
+
+## Public, open-source references
+
+The only language reference consulted for this first implementation is
+[Jon Purdy's Kitten](https://github.com/evincarofautumn/kitten), distributed under
+[the MIT license](https://github.com/evincarofautumn/kitten/blob/master/LICENSE.md).
+Its public README and `common.ktn` informed the concatenative vocabulary and
+quotation model. No upstream implementation code is copied or vendored.
+All future references must also be public and open source; record their source
+and license when using them. Do not use private repositories or unpublished work
+as implementation references.
+
+This original implementation is distributed under the MIT license in `LICENSE`.

@@ -1,0 +1,8 @@
+// Quotations and recursion: n -- n!
+define factorial {
+    dup 1 <=
+    { drop 1 }
+    { dup 1 - factorial * }
+    if
+}
+10 factorial say

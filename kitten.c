@@ -1,0 +1,418 @@
+/* Linc: a small Kitten-inspired interpreter. SPDX-License-Identifier: MIT
+ * Build: cc -std=c11 -Wall -Wextra -Wpedantic -O2 kitten.c -o kitten
+ * All runtime and parser code lives in this file; no external dependencies.
+ */
+#include <ctype.h>
+#include <errno.h>
+#include <inttypes.h>
+#include <stdarg.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define SOURCE_LIMIT (1024u * 1024u)
+#define STACK_LIMIT 4096
+#define WORD_LIMIT 256
+#define DEPTH_LIMIT 256
+#define STEP_LIMIT 1000000u
+
+typedef struct Node Node;
+typedef enum { INTEGER, BOOLEAN, STRING, QUOTATION } Type;
+typedef struct {
+    Type type;
+    union { int64_t integer; bool boolean; char *string; Node *quotation; } as;
+} Value;
+struct Node {
+    bool is_word;
+    char *word;
+    Value value;
+    size_t line, column;
+    Node *next;
+};
+typedef struct Memory {
+    struct Memory *next;
+    max_align_t alignment;
+    unsigned char data[];
+} Memory;
+typedef struct { char *name; Node *body; } Word;
+typedef struct {
+    const char *source, *cursor, *filename;
+    size_t line, column;
+} Parser;
+static Memory *memory;
+static Value stack[STACK_LIMIT];
+static size_t stack_size, word_count, steps;
+static Word words[WORD_LIMIT];
+static const char *filename = "<input>";
+static size_t error_line = 1, error_column = 1;
+
+static void cleanup(void) {
+    while (memory) {
+        Memory *next = memory->next;
+        free(memory);
+        memory = next;
+    }
+}
+static void fail(const char *format, ...) {
+    va_list args;
+    fprintf(stderr, "%s:%zu:%zu: error: ", filename, error_line, error_column);
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputc('\n', stderr);
+    cleanup();
+    exit(EXIT_FAILURE);
+}
+static void *allocate(size_t size) {
+    Memory *block = calloc(1, sizeof(*block) + size);
+    if (!block) fail("out of memory");
+    block->next = memory;
+    memory = block;
+    return block->data;
+}
+static char *copy_text(const char *start, size_t size) {
+    char *text = allocate(size + 1);
+    memcpy(text, start, size);
+    return text;
+}
+static void locate(Parser *p) {
+    error_line = p->line;
+    error_column = p->column;
+}
+static char advance(Parser *p) {
+    char c = *p->cursor++;
+    if (c == '\n') { ++p->line; p->column = 1; }
+    else ++p->column;
+    return c;
+}
+static void skip_space(Parser *p) {
+    for (;;) {
+        while (isspace((unsigned char)*p->cursor)) advance(p);
+        if (p->cursor[0] != '/' || p->cursor[1] != '/') break;
+        while (*p->cursor && *p->cursor != '\n') advance(p);
+    }
+    locate(p);
+}
+static bool delimiter(char c) {
+    return !c || isspace((unsigned char)c) || c == '{' || c == '}' || c == '"';
+}
+static char *token(Parser *p) {
+    const char *start = p->cursor;
+    while (!delimiter(*p->cursor)) {
+        if (p->cursor[0] == '/' && p->cursor[1] == '/') break;
+        advance(p);
+    }
+    if (start == p->cursor) fail("expected a word");
+    return copy_text(start, (size_t)(p->cursor - start));
+}
+static bool integer_token(const char *s) {
+    if (*s == '-' || *s == '+') ++s;
+    if (!*s) return false;
+    for (; *s; ++s) if (!isdigit((unsigned char)*s)) return false;
+    return true;
+}
+static const char *const builtin_names[] = {
+    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
+    "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
+    "not", "and", "or", "say", "print", ".s", NULL
+};
+static bool builtin(const char *name) {
+    for (size_t i = 0; builtin_names[i]; ++i)
+        if (!strcmp(name, builtin_names[i])) return true;
+    return false;
+}
+static Word *find_word(const char *name) {
+    for (size_t i = 0; i < word_count; ++i)
+        if (!strcmp(words[i].name, name)) return &words[i];
+    return NULL;
+}
+static Node *parse_sequence(Parser *p, unsigned depth);
+static Value parse_string(Parser *p) {
+    advance(p);
+    /* First locate the closing quote, so short strings use only their space. */
+    const char *end = p->cursor;
+    while (*end && *end != '"') {
+        if (*end == '\\' && end[1]) ++end;
+        ++end;
+    }
+    if (!*end) fail("unterminated string");
+    char *text = allocate((size_t)(end - p->cursor) + 1);
+    size_t length = 0;
+    while (p->cursor < end) {
+        char c = advance(p);
+        if (c == '\\') {
+            locate(p);
+            switch (advance(p)) {
+            case 'n': c = '\n'; break;
+            case 'r': c = '\r'; break;
+            case 't': c = '\t'; break;
+            case '\\': c = '\\'; break;
+            case '"': c = '"'; break;
+            default: fail("unknown string escape");
+            }
+        }
+        text[length++] = c;
+    }
+    advance(p);
+    return (Value){.type = STRING, .as.string = text};
+}
+static bool valid_name(const char *s) {
+    if (!isalpha((unsigned char)*s) && *s != '_') return false;
+    for (++s; *s; ++s)
+        if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-') return false;
+    return true;
+}
+static void parse_definition(Parser *p) {
+    skip_space(p);
+    char *name = token(p);
+    if (!valid_name(name) || builtin(name) || !strcmp(name, "define") ||
+        !strcmp(name, "true") || !strcmp(name, "false"))
+        fail("invalid or reserved definition name '%s'", name);
+    if (find_word(name)) fail("duplicate definition '%s'", name);
+    if (word_count == WORD_LIMIT) fail("too many definitions");
+    skip_space(p);
+    if (*p->cursor != '{') fail("expected '{' after definition name");
+    advance(p);
+    Node *body = parse_sequence(p, 1);
+    words[word_count++] = (Word){name, body};
+}
+static Node *parse_sequence(Parser *p, unsigned depth) {
+    if (depth > DEPTH_LIMIT) fail("quotation nesting limit exceeded");
+    Node *head = NULL, **tail = &head;
+    for (;;) {
+        skip_space(p);
+        if (!*p->cursor) {
+            if (depth) fail("expected '}' before end of input");
+            return head;
+        }
+        if (*p->cursor == '}') {
+            if (!depth) fail("unexpected '}'");
+            advance(p);
+            return head;
+        }
+        Node *node = allocate(sizeof(*node));
+        node->line = p->line;
+        node->column = p->column;
+        if (*p->cursor == '{') {
+            advance(p);
+            node->value = (Value){.type = QUOTATION,
+                .as.quotation = parse_sequence(p, depth + 1)};
+        } else if (*p->cursor == '"') {
+            node->value = parse_string(p);
+        } else {
+            char *name = token(p);
+            if (!strcmp(name, "define")) {
+                if (depth) fail("definitions are only allowed at top level");
+                parse_definition(p);
+                continue;
+            }
+            if (integer_token(name)) {
+                errno = 0;
+                intmax_t number = strtoimax(name, NULL, 10);
+                if (errno == ERANGE || number < INT64_MIN || number > INT64_MAX)
+                    fail("integer literal out of range");
+                node->value = (Value){.type = INTEGER, .as.integer = (int64_t)number};
+            } else if (!strcmp(name, "true") || !strcmp(name, "false")) {
+                node->value = (Value){.type = BOOLEAN, .as.boolean = !strcmp(name, "true")};
+            } else {
+                node->is_word = true;
+                node->word = name;
+            }
+        }
+        *tail = node;
+        tail = &node->next;
+    }
+}
+static void push(Value value) {
+    if (stack_size == STACK_LIMIT) fail("stack overflow");
+    stack[stack_size++] = value;
+}
+static void need(size_t count) {
+    if (stack_size < count) fail("stack underflow: need %zu values, have %zu", count, stack_size);
+}
+static Value pop_type(Type type) {
+    static const char *const names[] = {"integer", "boolean", "string", "quotation"};
+    need(1);
+    Value value = stack[--stack_size];
+    if (value.type != type) fail("expected %s, got %s", names[type], names[value.type]);
+    return value;
+}
+static void tick(void) {
+    if (++steps > STEP_LIMIT) fail("execution step limit exceeded");
+}
+static void display(Value value) {
+    switch (value.type) {
+    case INTEGER: printf("%" PRId64, value.as.integer); break;
+    case BOOLEAN: fputs(value.as.boolean ? "true" : "false", stdout); break;
+    case STRING: fputs(value.as.string, stdout); break;
+    case QUOTATION: fputs("<quotation>", stdout); break;
+    }
+}
+static int64_t arithmetic(const char *op, int64_t a, int64_t b) {
+    switch (*op) {
+    case '+':
+        if ((b > 0 && a > INT64_MAX - b) || (b < 0 && a < INT64_MIN - b))
+            fail("integer overflow");
+        return a + b;
+    case '-':
+        if ((b < 0 && a > INT64_MAX + b) || (b > 0 && a < INT64_MIN + b))
+            fail("integer overflow");
+        return a - b;
+    case '*':
+        if (a > 0 ? (b > 0 ? a > INT64_MAX / b : b < INT64_MIN / a)
+                  : (a < 0 && (b > 0 ? a < INT64_MIN / b : b < 0 && a < INT64_MAX / b)))
+            fail("integer overflow");
+        return a * b;
+    case '/': case '%':
+        if (!b) fail("division by zero");
+        if (a == INT64_MIN && b == -1) fail("integer overflow");
+        return *op == '/' ? a / b : a % b;
+    }
+    fail("internal arithmetic error");
+    return 0;
+}
+static bool equal(Value a, Value b) {
+    if (a.type != b.type) return false;
+    switch (a.type) {
+    case INTEGER: return a.as.integer == b.as.integer;
+    case BOOLEAN: return a.as.boolean == b.as.boolean;
+    case STRING: return !strcmp(a.as.string, b.as.string);
+    case QUOTATION: fail("quotation equality is not supported");
+    }
+    return false;
+}
+static void execute(Node *node, unsigned depth);
+static void run_word(const char *name, unsigned depth) {
+    if (!strcmp(name, "dup")) { need(1); push(stack[stack_size - 1]); }
+    else if (!strcmp(name, "drop")) { need(1); --stack_size; }
+    else if (!strcmp(name, "swap")) {
+        need(2);
+        Value a = stack[stack_size - 1];
+        stack[stack_size - 1] = stack[stack_size - 2];
+        stack[stack_size - 2] = a;
+    } else if (!strcmp(name, "over")) { need(2); push(stack[stack_size - 2]); }
+    else if (!strcmp(name, "rot")) {
+        need(3);
+        Value a = stack[stack_size - 3];
+        stack[stack_size - 3] = stack[stack_size - 2];
+        stack[stack_size - 2] = stack[stack_size - 1];
+        stack[stack_size - 1] = a;
+    } else if (!strcmp(name, "call")) {
+        execute(pop_type(QUOTATION).as.quotation, depth + 1);
+    } else if (!strcmp(name, "dip")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        need(1);
+        Value saved = stack[--stack_size];
+        execute(body, depth + 1);
+        push(saved);
+    } else if (!strcmp(name, "if")) {
+        Node *otherwise = pop_type(QUOTATION).as.quotation;
+        Node *then = pop_type(QUOTATION).as.quotation;
+        bool condition = pop_type(BOOLEAN).as.boolean;
+        execute(condition ? then : otherwise, depth + 1);
+    } else if (!strcmp(name, "times")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        int64_t count = pop_type(INTEGER).as.integer;
+        if (count < 0) fail("times requires a nonnegative count");
+        size_t line = error_line, column = error_column;
+        for (int64_t i = 0; i < count; ++i) {
+            error_line = line; error_column = column;
+            tick(); /* Empty quotations also consume the execution budget. */
+            execute(body, depth + 1);
+        }
+    } else if (strlen(name) == 1 && strchr("+-*/%", *name)) {
+        int64_t b = pop_type(INTEGER).as.integer;
+        int64_t a = pop_type(INTEGER).as.integer;
+        push((Value){.type = INTEGER, .as.integer = arithmetic(name, a, b)});
+    } else if (!strcmp(name, "=") || !strcmp(name, "!=")) {
+        need(2);
+        Value b = stack[--stack_size], a = stack[--stack_size];
+        bool result = equal(a, b);
+        push((Value){.type = BOOLEAN, .as.boolean = *name == '=' ? result : !result});
+    } else if (!strcmp(name, "<") || !strcmp(name, "<=") ||
+               !strcmp(name, ">") || !strcmp(name, ">=")) {
+        int64_t b = pop_type(INTEGER).as.integer;
+        int64_t a = pop_type(INTEGER).as.integer;
+        bool result = *name == '<' ? a < b : a > b;
+        if (name[1] == '=') result = result || a == b;
+        push((Value){.type = BOOLEAN, .as.boolean = result});
+    } else if (!strcmp(name, "not")) {
+        bool a = pop_type(BOOLEAN).as.boolean;
+        push((Value){.type = BOOLEAN, .as.boolean = !a});
+    } else if (!strcmp(name, "and") || !strcmp(name, "or")) {
+        bool b = pop_type(BOOLEAN).as.boolean;
+        bool a = pop_type(BOOLEAN).as.boolean;
+        push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "say") || !strcmp(name, "print")) {
+        need(1);
+        display(stack[--stack_size]);
+        if (*name == 's') putchar('\n');
+    } else if (!strcmp(name, ".s")) {
+        for (size_t i = 0; i < stack_size; ++i) {
+            if (i) putchar(' ');
+            display(stack[i]);
+        }
+        putchar('\n');
+    } else {
+        Word *word = find_word(name);
+        if (!word) fail("unknown word '%s'", name);
+        execute(word->body, depth + 1);
+    }
+}
+static void execute(Node *node, unsigned depth) {
+    if (depth > DEPTH_LIMIT) fail("call depth limit exceeded");
+    for (; node; node = node->next) {
+        error_line = node->line;
+        error_column = node->column;
+        tick();
+        if (node->is_word) run_word(node->word, depth);
+        else push(node->value);
+    }
+}
+static char *read_source(FILE *input) {
+    char *source = allocate(SOURCE_LIMIT + 2);
+    size_t length = 0, got;
+    while ((got = fread(source + length, 1, SOURCE_LIMIT + 1 - length, input))) {
+        length += got;
+        if (length > SOURCE_LIMIT) fail("source exceeds 1 MiB limit");
+    }
+    if (ferror(input)) fail("cannot read input: %s", strerror(errno));
+    if (memchr(source, '\0', length)) fail("NUL byte in source");
+    return source;
+}
+static void usage(FILE *out) {
+    fputs("Usage: kitten [-e PROGRAM | FILE | -]\n"
+          "Run a program from a file, -e text, or standard input (default).\n"
+          "Examples: kitten -e '6 7 * say'\n"
+          "          kitten -e 'define square { dup * } 9 square say'\n", out);
+}
+int main(int argc, char **argv) {
+    char *source;
+    if (argc == 2 && !strcmp(argv[1], "--help")) { usage(stdout); return 0; }
+    if (argc == 3 && !strcmp(argv[1], "-e")) {
+        filename = "<command>";
+        size_t length = strlen(argv[2]);
+        if (length > SOURCE_LIMIT) fail("source exceeds 1 MiB limit");
+        source = copy_text(argv[2], length);
+    } else if (argc == 1 || (argc == 2 && strcmp(argv[1], "-e") &&
+               (argv[1][0] != '-' || !strcmp(argv[1], "-")))) {
+        FILE *input = stdin;
+        filename = "<stdin>";
+        if (argc == 2 && strcmp(argv[1], "-")) {
+            filename = argv[1];
+            input = fopen(filename, "rb");
+            if (!input) fail("cannot open file: %s", strerror(errno));
+        }
+        source = read_source(input);
+        if (input != stdin && fclose(input)) fail("cannot close input file");
+    } else { usage(stderr); return 2; }
+    Parser parser = {source, source, filename, 1, 1};
+    Node *program = parse_sequence(&parser, 0);
+    execute(program, 0);
+    if (fflush(stdout) == EOF || ferror(stdout)) fail("cannot write standard output");
+    cleanup();
+    return 0;
+}

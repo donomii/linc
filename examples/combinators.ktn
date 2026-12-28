@@ -1,0 +1,9 @@
+define square { dup * }
+12 square say
+
+// dip hides the top value while its quotation runs.
+10 "saved" { 2 * } dip say say
+
+// A quotation is a value and can be duplicated or passed to another word.
+5 { 1 + } dup dip call say
+0 10 { 1 + } times say
