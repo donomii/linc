@@ -270,6 +270,45 @@ class LanguageTests(unittest.TestCase):
                 expected = ''.join(f'{byte}\n' for byte in text.encode('utf-8'))
                 self.assertEqual(result.stdout, expected)
 
+    def test_concat(self):
+        for left, right in [('', ''), ('', 'cat'), ('cat', ''), ('kit', 'ten'),
+                            ('猫', 'é'), ('a\n', '\tb')]:
+            with self.subTest(left=left, right=right):
+                result = run(args=['-e', '0 arg 1 arg concat say', left, right])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, left + right + '\n')
+        self.ok('"cat" dup "s" concat say say', 'cats\ncat\n')
+        self.ok('"x" dup concat dup byte-length say 1 byte-at say', '2\n120\n')
+        self.ok('"12" "3" concat parse-int say', '123\n')
+        result = subprocess.run([BINARY], input=b'"\x80" "\xff" concat '
+                                b'dup byte-length say dup 0 byte-at say 1 byte-at say',
+                                capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b'2\n128\n255\n')
+
+    def test_concat_errors_and_limits(self):
+        for source, message in [
+            ('concat', 'stack underflow'), ('"x" concat', 'stack underflow'),
+            ('1 "x" concat', 'expected string'), ('"x" true concat', 'expected string'),
+            ('define concat {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        # Reach the exact 1 MiB boundary without requiring a large source file.
+        self.ok('"a" 20 { dup concat } times "" concat byte-length say', '1048576\n')
+        self.bad('"a" 20 { dup concat } times "b" concat', 'concatenated string exceeds')
+        self.bad('"a" "b" 20 { dup concat } times concat', 'concatenated string exceeds')
+        # Dropping a result does not reclaim arena storage before process exit.
+        self.bad('"a" 19 { dup concat } times 200 { dup dup concat drop } times',
+                 'memory limit exceeded')
+
+    def test_greeting_example(self):
+        for name in ['Kitten', '', '猫']:
+            result = run(args=[str(ROOT / 'examples' / 'greeting.ktn'), name])
+            greeting = f'Hello, {name}!'
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{greeting}\n{len(greeting.encode("utf-8"))}\n')
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

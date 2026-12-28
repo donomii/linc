@@ -1,0 +1,5 @@
+// Build a reusable greeting from the first command-line argument.
+// Run: ./kitten examples/greeting.ktn Kitten
+"Hello, " 0 arg concat "!" concat
+dup say
+byte-length say

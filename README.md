@@ -112,6 +112,7 @@ changes them.
 | `parse-int` | `string -- integer`; parse a complete signed decimal integer |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
+| `concat` | `left right -- string`; concatenate two strings in that order |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the stack from bottom to top without changing it |
@@ -138,6 +139,19 @@ do not decode or validate UTF-8: each byte is returned as an unsigned integer.
 The current NUL-terminated representation scans the string to determine its
 length for either operation; repeated indexing is not yet optimized.
 
+`concat` joins two strings into a new immutable string. It preserves the bytes
+of both inputs, including UTF-8 and escapes, and leaves any shared input values
+unchanged. Empty strings are supported. For example:
+
+```kitten
+"Hello, " "Kitten" concat "!" concat say   // Hello, Kitten!
+"cat" dup "s" concat say say              // cats, then cat
+```
+
+Run `./kitten examples/greeting.ktn Kitten` to build a greeting from an argument
+and reuse it for output and a byte count. A concatenated result may contain at
+most 1 MiB of bytes, excluding its terminating NUL. Larger results are errors.
+
 ## Errors and current limits
 
 Errors include a filename, line, and column on stderr and return status 1. Invalid
@@ -149,8 +163,12 @@ The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions a
 256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
 Every executed token and every `times` iteration consumes a step, even for empty
 quotations. These are explicit prototype limits, not a sandbox for hostile code.
-All parsed objects live for the program's duration and are freed at exit; there
-is no garbage collector yet. Definitions and quotations share immutable objects.
+All parsed objects and constructed strings live for the program's duration and
+are freed at exit; there is no garbage collector yet. Dropping a string does not
+reclaim its allocation. Arena allocations are capped at 128 MiB in total,
+including their bookkeeping headers; exceeding the budget is a runtime or parse
+error. This budget does not include the stack, command-line arguments, C library
+buffers, or allocator overhead. Definitions and quotations share immutable objects.
 
 There are no language-level file operations or networking yet. Reading a source
 file and writing standard output are the first I/O capabilities.

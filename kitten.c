@@ -14,6 +14,8 @@
 #include <string.h>
 
 #define SOURCE_LIMIT (1024u * 1024u)
+#define STRING_LIMIT (1024u * 1024u)
+#define MEMORY_LIMIT (128u * 1024u * 1024u)
 #define STACK_LIMIT 4096
 #define WORD_LIMIT 256
 #define DEPTH_LIMIT 256
@@ -43,6 +45,7 @@ typedef struct {
     size_t line, column;
 } Parser;
 static Memory *memory;
+static size_t memory_bytes;
 static Value stack[STACK_LIMIT];
 static size_t stack_size, word_count, steps;
 static Word words[WORD_LIMIT];
@@ -57,6 +60,7 @@ static void cleanup(void) {
         free(memory);
         memory = next;
     }
+    memory_bytes = 0;
 }
 static void fail(const char *format, ...) {
     va_list args;
@@ -69,8 +73,13 @@ static void fail(const char *format, ...) {
     exit(EXIT_FAILURE);
 }
 static void *allocate(size_t size) {
+    /* Include arena headers and check the addition before allocating. */
+    if (size > MEMORY_LIMIT - sizeof(Memory) ||
+        size + sizeof(Memory) > MEMORY_LIMIT - memory_bytes)
+        fail("memory limit exceeded");
     Memory *block = calloc(1, sizeof(*block) + size);
     if (!block) fail("out of memory");
+    memory_bytes += sizeof(*block) + size;
     block->next = memory;
     memory = block;
     return block->data;
@@ -128,7 +137,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", NULL
+    "byte-length", "byte-at", "concat", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -355,6 +364,16 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "concat")) {
+        const char *right = pop_type(STRING).as.string;
+        const char *left = pop_type(STRING).as.string;
+        size_t left_length = strlen(left), right_length = strlen(right);
+        if (left_length > STRING_LIMIT || right_length > STRING_LIMIT - left_length)
+            fail("concatenated string exceeds 1 MiB limit");
+        char *text = allocate(left_length + right_length + 1);
+        memcpy(text, left, left_length);
+        memcpy(text + left_length, right, right_length);
+        push((Value){.type = STRING, .as.string = text});
     } else if (!strcmp(name, "byte-length")) {
         size_t length = strlen(pop_type(STRING).as.string);
         if (length > INT64_MAX) fail("string length out of range");
