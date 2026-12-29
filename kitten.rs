@@ -14,7 +14,7 @@ const STACK_LIMIT: usize = 4096;
 const ARRAY_LIMIT: usize = STACK_LIMIT - 1;
 const DEPTH_LIMIT: usize = 256;
 const STEP_LIMIT: usize = 1_000_000;
-const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter \
+const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter fold \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join read-line read-file try-read-file write-file try-write-file \
@@ -294,6 +294,28 @@ impl Runtime {
                 values.extend_from_slice(&right);
                 let result = self.array(values);
                 self.push(Value::Array(result))?;
+            }
+            b"fold" => {
+                let body = self.quote()?;
+                let array = self.collection()?;
+                let mut accumulator = self.pop()?;
+                let saved_floor = self.floor;
+                let base = self.stack.len();
+                self.floor = base;
+                for value in array.iter() {
+                    self.location = location;
+                    self.tick()?;
+                    self.push(accumulator)?;
+                    self.push(value.clone())?;
+                    self.execute(&body, depth + 1)?;
+                    self.location = location;
+                    if self.stack.len() != base + 1 {
+                        return self.fail("fold quotation must leave exactly one value");
+                    }
+                    accumulator = self.pop()?;
+                }
+                self.floor = saved_floor;
+                self.push(accumulator)?;
             }
             b"map" | b"filter" | b"each" => {
                 let body = self.quote()?;

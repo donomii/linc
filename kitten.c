@@ -139,7 +139,7 @@ static bool parse_integer(const char *text, int64_t *result) {
     return true;
 }
 static const char *const builtin_names[] = {
-    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map", "filter",
+    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map", "filter", "fold",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
@@ -395,6 +395,25 @@ static void run_word(const char *name, unsigned depth) {
         }
         stack_floor = saved_floor;
         push((Value){.type = ARRAY, .as.array = result});
+    } else if (!strcmp(name, "fold")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        Array *array = pop_type(ARRAY).as.array;
+        need(1);
+        Value accumulator = stack[--stack_size];
+        size_t saved_floor = stack_floor, base = stack_size;
+        size_t line = error_line, column = error_column;
+        stack_floor = base;
+        for (size_t i = 0; i < array->length; ++i) {
+            error_line = line; error_column = column;
+            tick();
+            push(accumulator); push(array->items[i]);
+            execute(body, depth + 1);
+            error_line = line; error_column = column;
+            if (stack_size != base + 1) fail("fold quotation must leave exactly one value");
+            accumulator = stack[--stack_size];
+        }
+        stack_floor = saved_floor;
+        push(accumulator);
     } else if (!strcmp(name, "each")) {
         Node *body = pop_type(QUOTATION).as.quotation;
         Array *array = pop_type(ARRAY).as.array;

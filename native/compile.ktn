@@ -52,7 +52,9 @@ define compile-word-4 {
     dup "fail" = { drop "n_fail_word();" } {
     dup "call" = { drop "n_call();" } {
     dup "each" = { drop "n_each();" } {
+    dup "fold" = { drop "n_fold();" } {
     drop false
+    } if
     } if
     } if
     } if

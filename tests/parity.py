@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 from stdin_cases import cases as stdin_cases, run_input
+from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases
 
 BINARIES = [str(Path(p).resolve()) for p in sys.argv[1:3]]
@@ -28,6 +29,10 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_fold(self):
+        for source, _ in [*fold_valid(), *fold_generated(), *fold_errors()]:
+            self.same(source)
 
     def test_standard_input_lines(self):
         for source, data, _, _ in stdin_cases():

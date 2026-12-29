@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 from stdin_cases import cases as stdin_cases, run_input
+from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
 
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else './kitten').resolve())
@@ -32,6 +33,24 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_fold(self):
+        for source, expected in [*fold_valid(), *fold_generated()]:
+            with self.subTest(source=source):
+                self.ok(source, expected)
+        for source, diagnostic in fold_errors():
+            with self.subTest(source=source):
+                self.bad(source, diagnostic)
+        for data, expected, status in [(b'10,-3,5\n2,4', b'12\n6\n', 0),
+                                       (b'', b'', 0), (b'1,2\nbad', b'3\n', 1)]:
+            result = run_input([BINARY, str(ROOT / 'examples' / 'sum-rows.ktn')],
+                               data, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, status, result.stderr)
+            self.assertEqual(result.stdout, expected)
+            if status:
+                self.assertIn(b'invalid integer string', result.stderr)
+            else:
+                self.assertEqual(result.stderr, b'')
 
     def test_standard_input_lines(self):
         for source, data, expected, diagnostic in stdin_cases():

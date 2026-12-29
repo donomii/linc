@@ -312,6 +312,21 @@ static inline void n_each(void) {
         n_tick(); n_push(array->items[i]); n_execute(body);
     }
 }
+static inline void n_fold(void) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    n_need(1);
+    NValue accumulator = n_stack[--n_size];
+    size_t saved_floor = n_floor, base = n_size;
+    n_floor = base;
+    for (size_t i = 0; i < array->length; ++i) {
+        n_tick(); n_push(accumulator); n_push(array->items[i]); n_execute(body);
+        if (n_size != base + 1) n_fail("fold quotation must leave exactly one value");
+        accumulator = n_stack[--n_size];
+    }
+    n_floor = saved_floor;
+    n_push(accumulator);
+}
 static inline void n_transform(bool filtering) {
     NQuotation body = n_pop(N_QUOTATION).as.quotation;
     const NArray *array = n_pop(N_ARRAY).as.array;

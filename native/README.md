@@ -80,7 +80,7 @@ there are no special exemptions for the compiler.
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
 - `dup drop swap over rot`.
 - `{ ... }` quotations, including nested quotations and quotation values in arrays.
-- `call dip if times while each map filter`.
+- `call dip if times while each map filter fold`.
 - Top-level `define name { ... }`, including forward calls and recursion.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
@@ -164,6 +164,17 @@ make native NATIVE_SOURCE=examples/factorial.ktn NATIVE_OUTPUT=build/factorial
 make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
 ./build/report first.txt second.txt
 ```
+
+`fold` runs a reducer left-to-right with an explicit initial accumulator. Each
+invocation sees only `accumulator element` and must return exactly one value;
+empty arrays return the initial value without executing the body. Accumulators
+may change type. The runtime restores enclosing stack boundaries after nested
+fold/map/filter calls and charges one step per element as well as body tokens.
+No intermediate array is allocated by `fold`, and body I/O is not rolled back
+on failure. This is runtime stack-shape validation, not static type inference.
+Shared tests cover ordering, nested combinators, hidden-stack access, invalid
+result counts, callable values, input preservation, call/step limits, and file
+effects. `examples/sum-rows.ktn` combines `read-line`, `split`, and `fold`.
 
 `read-line` reads one bounded line from stdin and returns `line true`, stripping
 only LF; EOF before any bytes returns `"" false`. Empty lines and final lines
@@ -292,7 +303,7 @@ point into the compiler source, rather than the input source being compiled.
 
 The native runtime uses the same checked arithmetic, strict types, operand order,
 4,096-value stack, and output behavior for this subset. It counts each
-executed source token as an instruction. Every `times`, `each`, `map`, and `filter`
+executed source token as an instruction. Every `times`, `each`, `map`, `filter`, and `fold`
 iteration and every `while` condition check also consumes one step, including
 empty bodies and the final false condition. Execution is capped at 1,000,000
 steps and call depth at 256; iterations do not accumulate call depth. Native

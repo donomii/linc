@@ -1,0 +1,6 @@
+// Print the sum of each comma-separated row from stdin.
+// printf '10,-3,5\n2,4\n' | ./kitten examples/sum-rows.ktn
+// Empty fields and non-integers are errors; earlier row totals remain printed.
+{ read-line } {
+    "," split 0 swap { parse-int + } fold say
+} while drop

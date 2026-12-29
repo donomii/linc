@@ -11,6 +11,7 @@ import tempfile
 import unittest
 
 from stdin_cases import cases as stdin_cases, run_input
+from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -100,6 +101,25 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_fold(self):
+        for source, expected in [*fold_valid(), *fold_generated(12)]:
+            with self.subTest(source=source):
+                self.check_program(source, expected_stdout=expected)
+        for source, diagnostic in fold_errors():
+            if source == 'define fold {}':
+                continue  # Reserved-name rejection is checked by the compiler tests.
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+        self.check_program('0 1 2 2 pack {dup format-int "out" append-file drop drop} fold',
+                           status=1, diagnostic='fold quotation must leave exactly one value',
+                           expected_files={'out': b'1'})
+        for data, expected, diagnostic in [(b'10,-3,5\n2,4', b'12\n6\n', None),
+                                           (b'', b'', None),
+                                           (b'1,2\nbad', b'3\n', 'invalid integer string')]:
+            self.check_program((ROOT / 'examples' / 'sum-rows.ktn').read_bytes(),
+                               stdin_data=data, expected_stdout=expected,
+                               status=int(diagnostic is not None), diagnostic=diagnostic)
 
     def test_standard_input_lines(self):
         for source, data, expected, diagnostic in stdin_cases():
@@ -313,7 +333,7 @@ class NativeTests(unittest.TestCase):
             (' '.join(f'define w{i} {{}}' for i in range(257)), 'too many definitions'),
             ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
         ]
-        for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'try-append-file',
+        for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
                      'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
                      '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
