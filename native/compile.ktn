@@ -1,0 +1,87 @@
+// Linc bootstrap compiler, written in Linc. SPDX-License-Identifier: MIT
+// Usage: kitten[-rs] native/compile.ktn input.ktn output.c
+// This stage emits native C for a straight-line subset; it cannot yet compile itself.
+
+define compile-word {
+    dup "true" = { drop "n_push_b(true);" } {
+    dup "false" = { drop "n_push_b(false);" } {
+    dup "dup" = { drop "n_stack_word(0);" } {
+    dup "drop" = { drop "n_stack_word(1);" } {
+    dup "swap" = { drop "n_stack_word(2);" } {
+    dup "over" = { drop "n_stack_word(3);" } {
+    dup "rot" = { drop "n_stack_word(4);" } {
+    dup "+" = { drop "n_arithmetic('+');" } {
+    dup "-" = { drop "n_arithmetic('-');" } {
+    dup "*" = { drop "n_arithmetic('*');" } {
+    dup "/" = { drop "n_arithmetic('/');" } {
+    dup "%" = { drop "n_arithmetic('%');" } {
+    dup "<" = { drop "n_compare(0);" } {
+    dup "<=" = { drop "n_compare(1);" } {
+    dup ">" = { drop "n_compare(2);" } {
+    dup ">=" = { drop "n_compare(3);" } {
+    dup "=" = { drop "n_equal(false);" } {
+    dup "!=" = { drop "n_equal(true);" } {
+    dup "not" = { drop "n_logic(0);" } {
+    dup "and" = { drop "n_logic(1);" } {
+    dup "or" = { drop "n_logic(2);" } {
+    dup "arg-count" = { drop "n_arg_count();" } {
+    dup "arg" = { drop "n_arg();" } {
+    dup "parse-int" = { drop "n_parse_int(false);" } {
+    dup "try-parse-int" = { drop "n_parse_int(true);" } {
+    dup "byte-length" = { drop "n_byte_length();" } {
+    dup "fail" = { drop "n_fail_word();" } {
+    dup "print" = { drop "n_print(0);" } {
+    dup "say" = { drop "n_print(1);" } {
+    dup ".s" = { drop "n_print(2);" } {
+    "unsupported native token: " swap concat fail
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+}
+
+define compile-token {
+    dup try-parse-int
+    {
+        swap drop
+        dup -9223372036854775808 =
+        { drop "n_push_i(INT64_MIN);" }
+        { format-int "n_push_i(INT64_C(" swap concat "));" concat } if
+    }
+    { drop compile-word } if
+    "n_tick(); " swap concat "\n" concat
+}
+
+// Remove line comments, normalize common whitespace, then translate.
+0 arg read-file "\n" split { "//" split 0 array-at } map " " join
+"\r" split " " join "\t" split " " join
+" " split { byte-length 0 > } filter { compile-token } map "" join
+"#include \"linc-native.h\"\nint main(int argc, char **argv) {\n    n_init(argc, argv);\n"
+swap concat "    return n_finish();\n}\n" concat
+1 arg write-file

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Bootstrap compiler tests: both hosts emit identical C; native programs agree."""
+import os
+from pathlib import Path
+import random
+import shlex
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parent.parent
+HOSTS = [str(Path(p).resolve()) for p in sys.argv[1:3]]
+CC = shlex.split(sys.argv[3])
+NATIVE_FLAGS = shlex.split(os.environ.get('LINC_NATIVE_CFLAGS', ''))
+del sys.argv[1:4]
+COMPILER = str(ROOT / 'native' / 'compile.ktn')
+
+
+class NativeTests(unittest.TestCase):
+    def check_program(self, source, args=(), status=0, diagnostic=None):
+        if isinstance(source, str):
+            source = source.encode()
+        with tempfile.TemporaryDirectory() as directory:
+            directory = Path(directory)
+            program = directory / 'source.ktn'
+            generated = directory / 'program.c'
+            executable = directory / 'program'
+            program.write_bytes(source)
+            generated_bytes = []
+            interpreted = []
+            for host in HOSTS:
+                result = subprocess.run([host, COMPILER, str(program), str(generated)],
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, b'')
+                self.assertEqual(result.stderr, b'')
+                generated_bytes.append(generated.read_bytes())
+                interpreted.append(subprocess.run([host, str(program), *args],
+                                                   capture_output=True, timeout=10))
+            self.assertEqual(generated_bytes[0], generated_bytes[1])
+            build = subprocess.run([*CC, '-std=c11', '-O2', '-Wall', '-Wextra',
+                                    '-Wpedantic', '-Werror', *NATIVE_FLAGS, '-I', str(ROOT / 'native'),
+                                    str(generated), '-o', str(executable)],
+                                   capture_output=True, timeout=30)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            # Native execution needs neither the source nor either interpreter.
+            program.unlink()
+            generated.unlink()
+            env = dict(os.environ, PATH='')
+            native = subprocess.run([str(executable), *args], cwd=directory, env=env,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(native.returncode, status, native.stderr)
+            for result in interpreted:
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(native.stdout, result.stdout)
+                if diagnostic:
+                    self.assertIn(diagnostic.encode(), native.stderr)
+                    self.assertIn(diagnostic.encode(), result.stderr)
+                else:
+                    self.assertEqual(native.stderr, result.stderr)
+            if status:
+                self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_native_vocabulary(self):
+        self.check_program('// comment\r\n\t+00042 say -9223372036854775808 say '
+                           '9223372036854775807 say -0 say//adjacent comment\n'
+                           '1 2 swap .s over .s rot .s drop dup .s')
+        self.check_program('true false and say true false or not say '
+                           '2 3 < say 2 3 <= say 3 2 > say 3 2 >= say '
+                           '1 true = say true true = say 1 2 != say')
+        self.check_program('arg-count say 0 arg dup print byte-length say '
+                           '1 arg try-parse-int .s drop drop 2 arg parse-int say '
+                           '0 arg 0 arg = say', [b'\xff', 'bad', '-9223372036854775808'])
+        self.check_program((ROOT / 'examples' / 'native-sum.ktn').read_bytes(), ['10', '-3'])
+        self.check_program(' // no instructions')
+
+    def test_generated_native_arithmetic(self):
+        rng = random.Random(82)
+        pieces = []
+        for _ in range(100):
+            a, b = rng.randrange(-10000, 10001), rng.randrange(1, 10001)
+            for op in ['+', '-', '*', '/', '%']:
+                pieces.append(f'{a} {b} {op} say')
+        self.check_program('\n'.join(pieces))
+
+    def test_native_failures(self):
+        for source, args, diagnostic in [
+            ('1 0 /', [], 'division by zero'),
+            ('9223372036854775807 1 +', [], 'integer overflow'),
+            ('-9223372036854775808 -1 %', [], 'integer overflow'),
+            ('3037000500 dup *', [], 'integer overflow'),
+            ('true 1 +', [], 'expected integer'),
+            ('1 not', [], 'expected boolean'),
+            ('swap', [], 'stack underflow'),
+            ('0 arg', [], 'argument index out of range'),
+            ('0 arg parse-int', ['invalid'], 'invalid integer string'),
+            ('42 say 0 arg fail', ['user error %s'], 'user error %s'),
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source, args, 1, diagnostic)
+
+    def test_rejected_input_preserves_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.ktn'
+            output = Path(directory) / 'output.c'
+            for program in ['unknown', '"text" say', '{ 42 } call', 'define x { 1 } x',
+                            '9223372036854775808', '1;system(0)', '0 pack']:
+                source.write_text(program)
+                for host in HOSTS:
+                    output.write_bytes(b'keep this')
+                    result = subprocess.run([host, COMPILER, str(source), str(output)],
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn(b'unsupported native token:', result.stderr)
+                    self.assertEqual(result.stdout, b'')
+                    self.assertEqual(output.read_bytes(), b'keep this')
+            # The current bootstrap stage must not pretend to compile itself.
+            for host in HOSTS:
+                result = subprocess.run([host, COMPILER, COMPILER, str(output)],
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b'unsupported native token: define', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

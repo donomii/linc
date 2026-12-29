@@ -14,6 +14,12 @@ the standard library with no third-party crates and does not invoke the C
 interpreter. Both run the same examples and conformance tests; new language
 features should be implemented and tested in both together.
 
+A third track, [`native/compile.ktn`](native/compile.ktn), is a compiler written
+in Linc that emits C for native compilation. Its first bootstrap subset produces
+standalone executables, but **cannot yet compile its own source**. See
+[the native bootstrap guide](native/README.md) for the supported vocabulary and
+the path to genuine self-hosting.
+
 This is a proof of concept toward a useful new version of Kitten. It is **not
 source-compatible with upstream Kitten**: this first milestone uses postfix
 operators and runtime type checks, and omits type signatures, infix syntax,
@@ -165,6 +171,7 @@ changes them.
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the visible stack from bottom to top without changing it |
+| `fail` | `string --`; stop with a user-supplied error message and status 1 |
 
 Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates toward
 zero; remainder has the dividend's sign. Overflow and division by zero are
@@ -499,6 +506,12 @@ or escape newline bytes already present in the message.
 
 ## Errors and current limits
 
+`"invalid configuration" fail` reports the supplied string literally at the
+`fail` word and stops with status 1. Percent signs are not formatting directives.
+Earlier output and file changes remain. The operand must be a string; this is
+an explicit fatal error, not an exception handler. The native bootstrap compiler
+uses it to reject unsupported source before writing its output.
+
 Errors include a filename, line, and column on stderr and return status 1. Invalid
 CLI arguments return 2. Success returns 0. Syntax errors prevent all execution;
 runtime errors stop at the failing word, but earlier output is not rolled back.
@@ -524,7 +537,7 @@ The Rust port currently requires Unix for raw byte arguments and paths and uses
 one small `close` FFI wrapper to detect errors that Rust's `File` destructor
 otherwise ignores. C retains its portable C11 build. Operating-system I/O error
 text and help text can differ between executables; Rust renders invalid UTF-8 in
-diagnostic names with replacement characters. Language strings, file contents,
+diagnostics with replacement characters. Language strings, file contents,
 and program arguments remain raw bytes. Full Windows support for Rust and an
 identical cross-implementation allocation accounting model are future work.
 
@@ -538,7 +551,8 @@ make test         # shared suite against both interpreters, plus differential te
 make test-c       # C only
 make test-rust    # Rust only
 make test-parity  # compare C and Rust on deterministic generated programs
-make sanitize     # C suite with AddressSanitizer and UndefinedBehaviorSanitizer
+make test-native  # compile via both hosts, build C output, compare native execution
+make sanitize     # C interpreter and native programs with ASan and UBSan
 rustfmt --check --edition 2021 kitten.rs
 ```
 
@@ -547,7 +561,7 @@ combinators, recursion, CLI input, diagnostics, resource limits, and checked
 arithmetic against an independent Python integer oracle. The differential suite
 compares exit status, stdout, stderr, and file effects on generated stack
 programs, combinators, parsing errors, and byte-oriented I/O. CI runs both
-implementations, the parity suite, Rust formatting, and C sanitizers. Tests use
+implementations, the parity/native suites, Rust formatting, and C sanitizers. Tests use
 only Python's standard library.
 
 ## Next milestones
@@ -559,7 +573,9 @@ only Python's standard library.
 5. Add modules and a standard vocabulary written in the language.
 6. Add a small POSIX networking layer with explicit resource lifetime and tests
    against local loopback servers.
-7. Revisit the execution engine and native compilation after semantics stabilize.
+7. Extend the Linc-written native compiler's subset until it can rebuild itself;
+   validate successive bootstrap stages and retain interpreter conformance.
+8. Revisit direct machine-code generation after semantics stabilize.
 
 Medium-sized, coherent increments are welcome, with shared tests and working
 examples. Development maintains both implementations side by side.

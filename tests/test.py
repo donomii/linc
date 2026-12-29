@@ -340,6 +340,15 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stdout, expected)
 
+    def test_explicit_failure(self):
+        result = run('"before" say "bad input: 100% literal %s"\nfail "after" say')
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, 'before\n')
+        self.assertEqual(result.stderr, '<stdin>:2:1: error: bad input: 100% literal %s\n')
+        self.bad('fail', 'stack underflow')
+        self.bad('42 fail', 'expected string')
+        self.bad('define fail {}', 'invalid or reserved')
+
     def test_runtime_errors(self):
         for source, message in [
             ('+', 'stack underflow'), ('swap', 'stack underflow'),

@@ -1,0 +1,3 @@
+// Compile with the bootstrap native compiler, then pass two decimal arguments.
+// ./build/native-program 10 -3
+0 arg parse-int 1 arg parse-int + say

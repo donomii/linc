@@ -18,7 +18,7 @@ const BUILTINS: &str = "dup drop swap over rot pack array-length array-at each m
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice \
     concat split join read-file try-read-file write-file try-write-file \
-    append-file try-append-file say print .s";
+    append-file try-append-file fail say print .s";
 
 type Bytes = Rc<[u8]>;
 type Code = Rc<[Node]>;
@@ -551,6 +551,10 @@ impl Runtime {
                     return self.fail("argument index out of range");
                 }
                 self.push(Value::String(self.arguments[index as usize].clone()))?;
+            }
+            b"fail" => {
+                let message = self.text()?;
+                return self.fail(String::from_utf8_lossy(&message).into_owned());
             }
             b"say" | b"print" => {
                 let value = self.pop()?;

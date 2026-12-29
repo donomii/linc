@@ -144,7 +144,7 @@ static const char *const builtin_names[] = {
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
-    "pack", "array-length", "array-at", NULL
+    "pack", "array-length", "array-at", "fail", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -575,6 +575,9 @@ static void run_word(const char *name, unsigned depth) {
         if (index < 0 || index >= program_argc) fail("argument index out of range");
         /* argv strings live until exit; language strings are immutable. */
         push((Value){.type = STRING, .as.string = program_argv[index]});
+    } else if (!strcmp(name, "fail")) {
+        const char *message = pop_type(STRING).as.string;
+        fail("%s", message);
     } else if (!strcmp(name, "say") || !strcmp(name, "print")) {
         need(1);
         display(stack[--stack_size]);

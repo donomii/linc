@@ -67,7 +67,7 @@ class ParityTests(unittest.TestCase):
             'define a 1', 'define 1 {}', 'define dup {}', 'define a {} define a {}',
             '9223372036854775808', '-9223372036854775809',
             '"nothing" say {', 'define forever { forever } forever',
-            '{' * 257 + '}' * 257, '\x00',
+            '{' * 257 + '}' * 257, '\x00', '"user error %s" fail',
         ]:
             with self.subTest(program=program[:80]):
                 self.same(program)
