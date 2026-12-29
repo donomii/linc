@@ -87,6 +87,7 @@ there are no special exemptions for the compiler.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `pack array-length array-at array-slice array-concat split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
+- `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
@@ -266,7 +267,21 @@ File changes are not atomic or rolled back: failures can leave truncated files,
 partial writes or appends, and files created before a later error. An append
 accepts an existing file containing NUL bytes or larger than 1 MiB, since only
 the appended string is written. No word adds a newline automatically or promises
-durability. Streaming and networking remain future work.
+durability. Explicit file streaming remains future work.
+
+`tcp-request` and `try-tcp-request` use the same stack effects, limits, and error
+rules as the interpreters; see [TCP requests](../README.md#tcp-requests).
+Generated programs call a native socket helper directly, with no interpreter
+or subprocess involved. One monotonic deadline covers connect/send/receive,
+the request ends with a write-half shutdown, and the response ends at EOF.
+Every socket is closed before returning, failing, or allocating the result.
+A reusable 1 MiB-plus-one-byte response buffer sits outside the arena; only a
+successful response is copied into retained storage.
+
+The native socket helper uses POSIX APIs and `MSG_NOSIGNAL` or `SO_NOSIGPIPE`;
+Linux is tested. On other C builds without these APIs it reports a recoverable
+failure (or a fatal error for `tcp-request`). DNS, IPv6, TLS, persistent sockets,
+and listeners are not implemented. `examples/tcp-request.ktn` compiles natively.
 
 The existing copy, CRLF conversion, and append-line examples now compile natively:
 
@@ -345,7 +360,7 @@ Remaining work includes improving compiler resource headroom, input-source
 locations in diagnostics, and large-literal encoding. The current compiler can
 rebuild itself but is still a bounded prototype: it is not a full upstream
 Kitten implementation, and it has no static stack-effect inference, modules,
-explicit file streams, or networking. New language features must preserve the repeatable
+explicit file streams, or general socket streams. New language features must preserve the repeatable
 bootstrap and the independent interpreter comparisons.
 
 The C backend is a deliberate portable first target. Direct machine-code
@@ -358,3 +373,5 @@ This compiler and runtime are original MIT-licensed code based on this
 repository's [public C implementation](https://github.com/donomii/linc/blob/main/kitten.c)
 and [MIT license](https://github.com/donomii/linc/blob/main/LICENSE). No new external
 language implementation was consulted or copied for this bootstrap stage.
+The socket helper follows the public API references and licenses recorded in
+the [main README](../README.md#public-open-source-references).

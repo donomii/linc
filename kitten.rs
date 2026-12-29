@@ -4,9 +4,11 @@
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, Read, Write};
+use std::net::{Ipv4Addr, Shutdown, SocketAddr, TcpStream};
 use std::os::fd::IntoRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 const TEXT_LIMIT: usize = 1024 * 1024;
 const MEMORY_LIMIT: usize = 128 * 1024 * 1024;
@@ -18,7 +20,7 @@ const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join read-line read-file try-read-file write-file try-write-file \
-    append-file try-append-file fail say print .s";
+    append-file try-append-file tcp-request try-tcp-request fail say print .s";
 
 type Bytes = Rc<[u8]>;
 type Code = Rc<[Node]>;
@@ -450,6 +452,29 @@ impl Runtime {
                 let b = self.boolean()?;
                 let a = self.boolean()?;
                 self.push(Value::Boolean(if name == b"and" { a && b } else { a || b }))?;
+            }
+            b"tcp-request" | b"try-tcp-request" => {
+                let timeout = self.int()?;
+                let port = self.int()?;
+                let host = self.text()?;
+                let request = self.text()?;
+                if !(1..=65535).contains(&port) {
+                    return self.fail("TCP port must be in 1..65535");
+                }
+                if !(1..=60000).contains(&timeout) {
+                    return self.fail("TCP timeout must be in 1..60000 ms");
+                }
+                let result = tcp_exchange(&request, &host, port as u16, timeout as u64);
+                let success = result.is_ok();
+                let text = match result {
+                    Ok(bytes) => self.string(&bytes)?,
+                    Err(_) if name == b"tcp-request" => return self.fail("TCP request failed"),
+                    Err(_) => Rc::from(&b""[..]),
+                };
+                self.push(Value::String(text))?;
+                if name == b"try-tcp-request" {
+                    self.push(Value::Boolean(success))?;
+                }
             }
             b"read-line" => {
                 let mut bytes = Vec::new();
@@ -897,9 +922,9 @@ fn read_text(input: &mut impl Read, kind: &str) -> std::result::Result<Vec<u8>, 
     }
     Ok(bytes)
 }
-fn close_file(file: File) -> io::Result<()> {
-    // File::drop discards close errors. Transfer ownership and close exactly once
-    // so recoverable file operations can report a failed close too. Never retry:
+fn close_handle(file: impl IntoRawFd) -> io::Result<()> {
+    // Drop discards close errors. Transfer ownership and close exactly once
+    // so recoverable I/O operations can report a failed close too. Never retry:
     // the descriptor may already have been released, including after EINTR.
     unsafe extern "C" {
         fn close(fd: std::ffi::c_int) -> std::ffi::c_int;
@@ -912,11 +937,60 @@ fn close_file(file: File) -> io::Result<()> {
         Err(io::Error::last_os_error())
     }
 }
+fn tcp_exchange(request: &[u8], host: &[u8], port: u16, timeout: u64) -> io::Result<Vec<u8>> {
+    let deadline = Instant::now() + Duration::from_millis(timeout);
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or_else(|| io::Error::from(io::ErrorKind::TimedOut))
+    };
+    let invalid = || io::Error::from(io::ErrorKind::InvalidData);
+    let host: Ipv4Addr = std::str::from_utf8(host)
+        .map_err(|_| invalid())?
+        .parse()
+        .map_err(|_| invalid())?;
+    let mut socket = TcpStream::connect_timeout(&SocketAddr::from((host, port)), remaining()?)?;
+    let result = (|| {
+        let mut sent = 0;
+        while sent < request.len() {
+            socket.set_write_timeout(Some(remaining()?))?;
+            match socket.write(&request[sent..]) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
+                Ok(n) => sent += n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+        socket.shutdown(Shutdown::Write)?;
+        let mut response = Vec::new();
+        let mut buffer = [0; 8192];
+        loop {
+            socket.set_read_timeout(Some(remaining()?))?;
+            let capacity = buffer.len().min(TEXT_LIMIT + 1 - response.len());
+            match socket.read(&mut buffer[..capacity]) {
+                Ok(0) => return Ok(response),
+                Ok(n) => {
+                    if buffer[..n].contains(&0) || response.len() + n > TEXT_LIMIT {
+                        return Err(invalid());
+                    }
+                    response.extend_from_slice(&buffer[..n]);
+                }
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            }
+        }
+    })();
+    let closed = close_handle(socket); // Also close on failure, before runtime allocation.
+    let response = result?;
+    closed?;
+    Ok(response)
+}
 fn read_file(path: &[u8]) -> std::result::Result<Vec<u8>, String> {
     let mut file =
         File::open(OsStr::from_bytes(path)).map_err(|e| format!("cannot open file: {e}"))?;
     let result = read_text(&mut file, "file");
-    let closed = close_file(file).map_err(|e| format!("cannot close file: {e}"));
+    let closed = close_handle(file).map_err(|e| format!("cannot close file: {e}"));
     let bytes = result?;
     closed?;
     Ok(bytes)
@@ -932,7 +1006,7 @@ fn write_file(path: &[u8], text: &[u8], append: bool) -> std::result::Result<(),
     let result = file
         .write_all(text)
         .map_err(|e| format!("cannot write file: {e}"));
-    let closed = close_file(file).map_err(|e| format!("cannot close file: {e}"));
+    let closed = close_handle(file).map_err(|e| format!("cannot close file: {e}"));
     result?;
     closed
 }
@@ -957,7 +1031,7 @@ fn run(rt: &mut Runtime, args: &[OsString], filename: &mut String) -> Result<()>
             let mut file =
                 File::open(&args[1]).map_err(|e| rt.error(format!("cannot open file: {e}")))?;
             let result = read_text(&mut file, "source");
-            let closed = close_file(file);
+            let closed = close_handle(file);
             let text = result.map_err(|e| rt.error(e))?;
             closed.map_err(|_| rt.error("cannot close input file"))?;
             text

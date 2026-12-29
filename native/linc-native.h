@@ -5,6 +5,9 @@
  */
 #ifndef LINC_NATIVE_H
 #define LINC_NATIVE_H
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <errno.h>
 #include <inttypes.h>
 #include <stdbool.h>
@@ -13,10 +16,98 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__unix__) || defined(__APPLE__)
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#endif
+
 #define N_STACK_LIMIT 4096
 #define N_ARRAY_LIMIT (N_STACK_LIMIT - 1)
 #define N_STRING_LIMIT (1024u * 1024u)
 #define N_MEMORY_LIMIT (128u * 1024u * 1024u)
+
+/* A single monotonic deadline covers connect, send, and receive. All socket
+ * I/O is nonblocking; every retry checks the remaining budget. */
+#if defined(CLOCK_MONOTONIC) && (defined(MSG_NOSIGNAL) || defined(SO_NOSIGPIPE))
+static inline int64_t n_tcp_clock(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+static inline bool n_tcp_wait(int fd, short events, int64_t deadline) {
+    for (;;) {
+        int64_t now = n_tcp_clock();
+        if (now < 0 || now >= deadline) return false;
+        struct pollfd ready = {.fd = fd, .events = events};
+        int result = poll(&ready, 1, (int)(deadline - now));
+        if (result > 0) return true; /* send/recv or SO_ERROR diagnoses errors. */
+        if (result == 0 || errno != EINTR) return false;
+    }
+}
+#endif
+static inline bool n_tcp_exchange(const char *request, const char *host, int64_t port,
+                                  int64_t timeout, char *response, size_t *length) {
+    *length = 0;
+#if defined(CLOCK_MONOTONIC) && (defined(MSG_NOSIGNAL) || defined(SO_NOSIGPIPE))
+    int64_t start = n_tcp_clock();
+    if (start < 0) return false;
+    int64_t deadline = start + timeout;
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host, &address.sin_addr) != 1) return false;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    bool success = false;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) goto done;
+    int send_flags = 0;
+#ifdef MSG_NOSIGNAL
+    send_flags = MSG_NOSIGNAL;
+#else
+    int no_sigpipe = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe))) goto done;
+#endif
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address))) {
+        if (errno != EINPROGRESS || !n_tcp_wait(fd, POLLOUT, deadline)) goto done;
+        int error = 0;
+        socklen_t size = sizeof(error);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error) goto done;
+    }
+    size_t sent = 0, request_length = strlen(request);
+    while (sent < request_length) {
+        if (!n_tcp_wait(fd, POLLOUT, deadline)) goto done;
+        ssize_t count = send(fd, request + sent, request_length - sent, send_flags);
+        if (count > 0) sent += (size_t)count;
+        else if (count == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) goto done;
+    }
+    if (shutdown(fd, SHUT_WR)) goto done;
+    for (;;) {
+        if (!n_tcp_wait(fd, POLLIN, deadline)) goto done;
+        ssize_t count = recv(fd, response + *length, N_STRING_LIMIT + 1 - *length, 0);
+        if (count == 0) { success = true; break; }
+        if (count < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            goto done;
+        }
+        if (memchr(response + *length, '\0', (size_t)count)) goto done;
+        *length += (size_t)count;
+        if (*length > N_STRING_LIMIT) goto done;
+    }
+done:
+    /* Close before allocating a language value, including every failure path.
+     * Never retry close: an interrupted close may already release the fd. */
+    if (close(fd)) success = false;
+    return success;
+#else
+    (void)request; (void)host; (void)port; (void)timeout; (void)response;
+    return false;
+#endif
+}
 
 typedef struct NArray NArray;
 typedef void (*NQuotation)(void);
@@ -410,6 +501,20 @@ static inline _Noreturn void n_io_fail(const char *operation, const char *path, 
             n_step, operation, path, strerror(error));
     n_cleanup();
     exit(EXIT_FAILURE);
+}
+static inline void n_tcp_request(bool recoverable) {
+    int64_t timeout = n_pop(N_INTEGER).as.integer;
+    int64_t port = n_pop(N_INTEGER).as.integer;
+    const char *host = n_pop(N_STRING).as.string;
+    const char *request = n_pop(N_STRING).as.string;
+    if (port < 1 || port > 65535) n_fail("TCP port must be in 1..65535");
+    if (timeout < 1 || timeout > 60000) n_fail("TCP timeout must be in 1..60000 ms");
+    static char response[N_STRING_LIMIT + 1];
+    size_t length;
+    bool success = n_tcp_exchange(request, host, port, timeout, response, &length);
+    if (!success && !recoverable) n_fail("TCP request failed");
+    n_push_s(success ? n_copy_text(response, length) : "");
+    if (recoverable) n_push_b(success);
 }
 static inline void n_read_line(void) {
     static char text[N_STRING_LIMIT + 1];

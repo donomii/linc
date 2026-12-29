@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
@@ -33,6 +34,24 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_tcp_requests(self):
+        for case in tcp_cases():
+            with self.subTest(case=case.name):
+                result = run_network([BINARY, '-e', case.source, *case.args], case,
+                                     capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, int(case.diagnostic is not None), result.stderr)
+                self.assertEqual(result.stdout, case.expected)
+                if case.diagnostic:
+                    self.assertIn(case.diagnostic.encode(), result.stderr)
+                else:
+                    self.assertEqual(result.stderr, b'')
+        for source, diagnostic in tcp_errors():
+            self.bad(source, diagnostic)
+        for source in invalid_hosts():
+            self.ok(source, 'false\n0\n')
+        for word in ['tcp-request', 'try-tcp-request']:
+            self.bad(f'define {word} {{}}', 'invalid or reserved definition name')
 
     def test_fold(self):
         for source, expected in [*fold_valid(), *fold_generated()]:

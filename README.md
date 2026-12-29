@@ -6,7 +6,7 @@ programs. Two independent interpreters implement the same language:
 
 | Implementation | Source | Executable | Requirements |
 | --- | --- | --- | --- |
-| C | `kitten.c` | `kitten` | C11 compiler and C standard library |
+| C | `kitten.c` | `kitten` | C11 compiler; POSIX sockets for networking |
 | Rust | `kitten.rs` | `kitten-rs` | Current stable Rust, Unix (tested on Linux) |
 
 Each parser and runtime lives in one source file. The Rust implementation uses
@@ -16,9 +16,9 @@ features should be implemented and tested in both together.
 
 A third track, [`native/compile.ktn`](native/compile.ktn), is a **self-hosting
 compiler with a C backend**, written in Linc. It produces standalone executables
-with scalars, strings, arrays, quotations, definitions, control flow, and file
-I/O. `make bootstrap` builds a native compiler, has it rebuild its own source,
-and checks successive stages and conformance. See
+with scalars, strings, arrays, quotations, definitions, control flow, file
+I/O, and bounded TCP requests. `make bootstrap` builds a native compiler, has it
+rebuild its own source, and checks successive stages and conformance. See
 [the native bootstrap guide](native/README.md) for the exact checks and limits.
 
 This is a proof of concept toward a useful new version of Kitten. It is **not
@@ -175,6 +175,8 @@ changes them.
 | `try-write-file` | `contents path -- boolean`; write a file and report success |
 | `append-file` | `contents path --`; append string bytes, creating the file if needed |
 | `try-append-file` | `contents path -- boolean`; append to a file and report success |
+| `tcp-request` | `request host port timeout-ms -- response`; bounded IPv4 TCP exchange |
+| `try-tcp-request` | `request host port timeout-ms -- response boolean`; exchange, or `"" false` |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the visible stack from bottom to top without changing it |
@@ -643,6 +645,53 @@ message and one LF byte. Repeated runs retain earlier entries. It does not add
 a separator before the message when the existing file lacks a final newline,
 or escape newline bytes already present in the message.
 
+## TCP requests
+
+`tcp-request` consumes a request string, a numeric IPv4 host string, an integer
+port (1–65535), and a timeout in milliseconds (1–60000). It opens one TCP
+connection, sends every request byte, shuts down the sending half so the server
+sees EOF, and reads the response until the server closes its sending half.
+The socket is closed before the word returns. The response may be empty, must
+contain no NUL bytes, and must be at most 1 MiB; other bytes are preserved.
+No newline or protocol framing is added. The server must accept the complete
+request before requiring the client to read its response.
+
+One monotonic deadline covers connection, sending, and receiving. Partial writes,
+partial reads, and interrupted calls do not restart the budget; a server cannot
+extend it by continually sending small chunks. Timing is subject to OS scheduling
+and timer resolution. Both C runtimes use nonblocking sockets and `poll`; Rust
+uses `TcpStream` with the remaining budget for each operation.
+
+`try-tcp-request` returns `response true` on success or `"" false` on invalid
+address, connection/I/O/close failure, timeout, or rejected response. It discards
+partial responses. `tcp-request` reports `TCP request failed` for these failures.
+Both words reject stack underflow, wrong operand types, invalid port/timeout
+ranges, and allocation limits as fatal errors. All operands are checked before
+opening the socket. Failure does not undo a request already delivered to the
+server; retrying can repeat its effects.
+
+Only dotted-decimal IPv4 addresses are accepted, without leading zeros in octets.
+There is no DNS lookup, IPv6, TLS, HTTP parsing, persistent connection, listener,
+or general socket handle yet. This is a bounded exchange primitive for protocols
+whose responses end at EOF.
+
+For a local demonstration, start this one-request server in a terminal:
+
+```sh
+python3 examples/tcp-echo-server.py 9000
+```
+
+Then, in a second terminal:
+
+```sh
+./kitten examples/tcp-request.ktn "hello" 127.0.0.1 9000
+# echo: hello (no added newline)
+```
+
+The same example runs with `kitten-rs` or as a native executable. Restart the
+demo server before each invocation. Conformance tests start their own loopback
+servers on ephemeral ports; they need no Internet access or running service.
+
 ## Errors and current limits
 
 `"invalid configuration" fail` reports the supplied string literally at the
@@ -674,14 +723,18 @@ are outside them. Definitions and quotations share immutable objects.
 
 The Rust port currently requires Unix for raw byte arguments and paths and uses
 one small `close` FFI wrapper to detect errors that Rust's `File` destructor
-otherwise ignores. C retains its portable C11 build. Operating-system I/O error
-text and help text can differ between executables; Rust renders invalid UTF-8 in
+otherwise ignores. The C core retains its portable C11 build; its networking
+implementation needs POSIX sockets, a monotonic clock, and either `MSG_NOSIGNAL`
+or `SO_NOSIGPIPE` to suppress broken-pipe signals. Linux is tested. On builds
+without these APIs, `try-tcp-request` returns `"" false` and `tcp-request` fails.
+Operating-system I/O error text and help text can differ between executables; Rust renders invalid UTF-8 in
 diagnostics with replacement characters. Language strings, file contents,
 and program arguments remain raw bytes. Full Windows support for Rust and an
 identical cross-implementation allocation accounting model are future work.
 
-Whole-file reading/writing, line-oriented standard input, and standard output
-are available. Explicit file streams and networking are not implemented yet.
+Whole-file reading/writing, line-oriented standard input, standard output, and
+bounded TCP requests are available. Explicit file and socket streams remain
+future work.
 
 ## Tests
 
@@ -713,8 +766,8 @@ only Python's standard library.
 3. Add file-handle streaming and more recoverable I/O errors.
 4. Introduce stack-effect checking for definitions and quotation combinators.
 5. Add modules and a standard vocabulary written in the language.
-6. Add a small POSIX networking layer with explicit resource lifetime and tests
-   against local loopback servers.
+6. Extend bounded TCP requests toward explicit socket lifetimes, streaming,
+   DNS, and IPv6, retaining local loopback tests.
 7. Expand the self-hosted compiler's resource headroom and improve source
    diagnostics while retaining repeated bootstrap and interpreter conformance.
 8. Revisit direct machine-code generation after semantics stabilize.
@@ -742,5 +795,20 @@ was also consulted. The line reader uses the public
 read bounded byte lines while retaining buffered stdin data. Rust is distributed under [MIT](https://github.com/rust-lang/rust/blob/main/LICENSE-MIT)
 or [Apache-2.0](https://github.com/rust-lang/rust/blob/main/LICENSE-APACHE).
 No external implementation code is copied or vendored.
+
+Networking also uses the public Rust
+[`TcpStream` documentation](https://doc.rust-lang.org/std/net/struct.TcpStream.html)
+under the Rust licenses above. POSIX API behavior was checked against the public
+Linux man-pages for [connect](https://man7.org/linux/man-pages/man2/connect.2.html),
+[send](https://man7.org/linux/man-pages/man2/send.2.html),
+[poll](https://man7.org/linux/man-pages/man2/poll.2.html), and
+[clock_gettime](https://man7.org/linux/man-pages/man3/clock_gettime.3.html).
+Their source headers record the licenses: [connect](https://github.com/mkerrisk/man-pages/blob/master/man2/connect.2)
+uses the Linux-man-pages permission notice and BSD-4-Clause-UC;
+[send](https://github.com/mkerrisk/man-pages/blob/master/man2/send.2) uses BSD-4-Clause-UC;
+[poll](https://github.com/mkerrisk/man-pages/blob/master/man2/poll.2) and
+[clock_getres/clock_gettime](https://github.com/mkerrisk/man-pages/blob/master/man2/clock_getres.2)
+use the Linux-man-pages permission notice (the source labels it `VERBATIM`).
+These were API references only; no example or implementation code was copied.
 
 This original implementation is distributed under the MIT license in `LICENSE`.

@@ -134,7 +134,9 @@ define compile-word-11 {
     dup "array-slice" = { drop "n_array_slice();" } {
     dup "byte-length" = { drop "n_byte_length();" } {
     dup "append-file" = { drop "n_write_file(false, true);" } {
+    dup "tcp-request" = { drop "n_tcp_request(false);" } {
     drop false
+    } if
     } if
     } if
     } if
@@ -164,7 +166,9 @@ define compile-word-14 {
 }
 define compile-word-15 {
     dup "try-append-file" = { drop "n_write_file(true, true);" } {
+    dup "try-tcp-request" = { drop "n_tcp_request(true);" } {
     drop false
+    } if
     } if
 }
 define compile-word {

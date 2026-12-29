@@ -2,6 +2,9 @@
  * Build: cc -std=c11 -Wall -Wextra -Wpedantic -O2 kitten.c -o kitten
  * All runtime and parser code lives in this file; no external dependencies.
  */
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <ctype.h>
 #include <errno.h>
 #include <inttypes.h>
@@ -12,6 +15,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <time.h>
+#include <unistd.h>
+#endif
 
 #define SOURCE_LIMIT (1024u * 1024u)
 #define STRING_LIMIT (1024u * 1024u)
@@ -58,6 +70,85 @@ static int program_argc;
 static char **program_argv;
 static const char *filename = "<input>";
 static size_t error_line = 1, error_column = 1;
+
+/* A single monotonic deadline covers connect, send, and receive. All socket
+ * I/O is nonblocking; every retry checks the remaining budget. */
+#if defined(CLOCK_MONOTONIC) && (defined(MSG_NOSIGNAL) || defined(SO_NOSIGPIPE))
+static int64_t tcp_clock(void) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+static bool tcp_wait(int fd, short events, int64_t deadline) {
+    for (;;) {
+        int64_t now = tcp_clock();
+        if (now < 0 || now >= deadline) return false;
+        struct pollfd ready = {.fd = fd, .events = events};
+        int result = poll(&ready, 1, (int)(deadline - now));
+        if (result > 0) return true; /* send/recv or SO_ERROR diagnoses errors. */
+        if (result == 0 || errno != EINTR) return false;
+    }
+}
+#endif
+static bool tcp_exchange(const char *request, const char *host, int64_t port,
+                         int64_t timeout, char *response, size_t *length) {
+    *length = 0;
+#if defined(CLOCK_MONOTONIC) && (defined(MSG_NOSIGNAL) || defined(SO_NOSIGPIPE))
+    int64_t start = tcp_clock();
+    if (start < 0) return false;
+    int64_t deadline = start + timeout;
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_port = htons((uint16_t)port);
+    if (inet_pton(AF_INET, host, &address.sin_addr) != 1) return false;
+    int fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (fd < 0) return false;
+    bool success = false;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) goto done;
+    int send_flags = 0;
+#ifdef MSG_NOSIGNAL
+    send_flags = MSG_NOSIGNAL;
+#else
+    int no_sigpipe = 1;
+    if (setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &no_sigpipe, sizeof(no_sigpipe))) goto done;
+#endif
+    if (connect(fd, (struct sockaddr *)&address, sizeof(address))) {
+        if (errno != EINPROGRESS || !tcp_wait(fd, POLLOUT, deadline)) goto done;
+        int error = 0;
+        socklen_t size = sizeof(error);
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) || error) goto done;
+    }
+    size_t sent = 0, request_length = strlen(request);
+    while (sent < request_length) {
+        if (!tcp_wait(fd, POLLOUT, deadline)) goto done;
+        ssize_t count = send(fd, request + sent, request_length - sent, send_flags);
+        if (count > 0) sent += (size_t)count;
+        else if (count == 0 || (errno != EINTR && errno != EAGAIN && errno != EWOULDBLOCK)) goto done;
+    }
+    if (shutdown(fd, SHUT_WR)) goto done;
+    for (;;) {
+        if (!tcp_wait(fd, POLLIN, deadline)) goto done;
+        ssize_t count = recv(fd, response + *length, STRING_LIMIT + 1 - *length, 0);
+        if (count == 0) { success = true; break; }
+        if (count < 0) {
+            if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            goto done;
+        }
+        if (memchr(response + *length, '\0', (size_t)count)) goto done;
+        *length += (size_t)count;
+        if (*length > STRING_LIMIT) goto done;
+    }
+done:
+    /* Close before allocating a language value, including every failure path.
+     * Never retry close: an interrupted close may already release the fd. */
+    if (close(fd)) success = false;
+    return success;
+#else
+    (void)request; (void)host; (void)port; (void)timeout; (void)response;
+    return false;
+#endif
+}
 
 static void cleanup(void) {
     while (memory) {
@@ -143,7 +234,7 @@ static const char *const builtin_names[] = {
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
-    "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
+    "tcp-request", "try-tcp-request", "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
     "pack", "array-length", "array-at", "array-slice", "array-concat", "fail", NULL
 };
 static bool builtin(const char *name) {
@@ -482,6 +573,20 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "tcp-request") || !strcmp(name, "try-tcp-request")) {
+        int64_t timeout = pop_type(INTEGER).as.integer;
+        int64_t port = pop_type(INTEGER).as.integer;
+        const char *host = pop_type(STRING).as.string;
+        const char *request = pop_type(STRING).as.string;
+        if (port < 1 || port > 65535) fail("TCP port must be in 1..65535");
+        if (timeout < 1 || timeout > 60000) fail("TCP timeout must be in 1..60000 ms");
+        static char response[STRING_LIMIT + 1];
+        size_t length;
+        bool recoverable = !strcmp(name, "try-tcp-request");
+        bool success = tcp_exchange(request, host, port, timeout, response, &length);
+        if (!success && !recoverable) fail("TCP request failed");
+        push((Value){.type = STRING, .as.string = success ? copy_text(response, length) : ""});
+        if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = success});
     } else if (!strcmp(name, "read-line")) {
         static char text[STRING_LIMIT + 1];
         size_t length = 0;

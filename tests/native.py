@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 
+from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
@@ -34,9 +35,16 @@ def compile_source(host, source, output):
 class NativeTests(unittest.TestCase):
     def check_program(self, source, args=(), status=0, diagnostic=None,
                       files=None, expected_files=None, descriptor_limit=None, expected_stdout=None,
-                      stdin_data=None, stdin_error=False):
+                      stdin_data=None, stdin_error=False, network_case=None):
         if isinstance(source, str):
             source = source.encode()
+
+        def run_runtime(command, **options):
+            def runner(command, **options):
+                return run_input(command, stdin_data, stdin_error, **options)
+            if network_case is not None:
+                return run_network(command, network_case, runner=runner, **options)
+            return runner(command, **options)
 
         def limit_descriptors():
             resource.setrlimit(resource.RLIMIT_NOFILE, (descriptor_limit, descriptor_limit))
@@ -64,7 +72,7 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(result.stderr, b'')
                 generated_bytes.append(generated.read_bytes())
             for host, run_dir in zip(HOSTS, run_dirs):
-                interpreted.append(run_input([host, str(program), *args], stdin_data, stdin_error,
+                interpreted.append(run_runtime([host, str(program), *args],
                                                    cwd=run_dir, capture_output=True, timeout=10,
                                                    **runtime_options))
             for output in generated_bytes[1:]:
@@ -78,7 +86,7 @@ class NativeTests(unittest.TestCase):
             program.unlink()
             generated.unlink()
             env = dict(os.environ, PATH='')
-            native = run_input([str(executable), *args], stdin_data, stdin_error, cwd=run_dirs[-1], env=env,
+            native = run_runtime([str(executable), *args], cwd=run_dirs[-1], env=env,
                                     capture_output=True, timeout=10, **runtime_options)
             self.assertEqual(native.returncode, status, native.stderr)
             if expected_stdout is not None:
@@ -101,6 +109,18 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_tcp_requests(self):
+        for case in tcp_cases():
+            with self.subTest(case=case.name):
+                self.check_program(case.source, args=case.args, network_case=case,
+                                   expected_stdout=case.expected,
+                                   status=int(case.diagnostic is not None), diagnostic=case.diagnostic,
+                                   descriptor_limit=32 if case.requests > 1 else None)
+        for source, diagnostic in tcp_errors():
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+        self.check_program(' '.join(invalid_hosts()), expected_stdout=b'false\n0\n' * 8)
 
     def test_fold(self):
         for source, expected in [*fold_valid(), *fold_generated(12)]:
@@ -335,7 +355,7 @@ class NativeTests(unittest.TestCase):
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
                      'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
-                     '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
+                     'tcp-request', 'try-tcp-request', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
             source, output = Path(directory) / 'input.ktn', Path(directory) / 'output.c'

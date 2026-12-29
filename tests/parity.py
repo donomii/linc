@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases
@@ -29,6 +30,18 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_tcp_requests(self):
+        for case in tcp_cases():
+            with self.subTest(case=case.name):
+                results = [run_network([binary, '-e', case.source, *case.args], case,
+                                       capture_output=True, timeout=10) for binary in BINARIES]
+                self.assertEqual((results[0].returncode, results[0].stdout, results[0].stderr),
+                                 (results[1].returncode, results[1].stdout, results[1].stderr))
+        for source, _ in tcp_errors():
+            self.same(source)
+        for source in invalid_hosts():
+            self.same(source)
 
     def test_fold(self):
         for source, _ in [*fold_valid(), *fold_generated(), *fold_errors()]:

@@ -1,0 +1,4 @@
+// Usage: ./kitten examples/tcp-request.ktn "hello" 127.0.0.1 9000
+// Send once, then wait at most three seconds for the complete response.
+0 arg 1 arg 2 arg parse-int 3000 try-tcp-request
+{ print } { drop "TCP request failed" fail } if
