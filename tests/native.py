@@ -155,6 +155,78 @@ class NativeTests(unittest.TestCase):
         self.check_program('"retained" " value" concat dup ' +
                            '123 format-int drop ' * 50 + 'say say')
 
+    def test_native_arrays(self):
+        self.check_program('99 10 "cat" true 3 pack dup array-length say '
+                           'dup 0 array-at say dup 1 array-at say 2 array-at say say')
+        self.check_program('0 pack dup print array-length say '
+                           '0 pack 1 = say 0 pack false != say '
+                           '"prefix" "text" concat 1 pack dup 1 pack '
+                           '0 array-at 0 array-at say 0 array-at say')
+        self.check_program('1 2 2 pack dup .s drop array-length say')
+        self.check_program('0 pack ' + '1 pack ' * 400 + 'dup array-length say drop')
+
+    def test_native_split_join(self):
+        self.check_program('"red::green::blue" "::" split dup array-length say "::" join say '
+                           '"a,,b," "," split dup 1 array-at byte-length say "," join say '
+                           '"" "," split dup array-length say 0 array-at byte-length say '
+                           '"aaaaa" "aa" split "|" join say '
+                           '0 pack "," join byte-length say '
+                           '"solo" 1 pack ":" join say "" "x" "" 3 pack "" join say')
+        self.check_program('0 arg 1 arg split dup 0 array-at say 2 arg join say',
+                           [b'a\xffb\xff\xff', b'\xff', b'\xfe'])
+        self.check_program('"猫::犬" "::" split "/" join say '
+                           '"saved,values" "," split dup ":" join say 1 array-at say')
+        self.check_program((ROOT / 'examples' / 'replace-fields.ktn').read_bytes(),
+                           ['one,,three,', ',', ' / '])
+
+    def test_native_collection_errors(self):
+        for source, diagnostic in [
+            ('-1 pack', 'pack requires a nonnegative count'),
+            ('1 pack', 'pack count exceeds available stack values'),
+            ('1 2 3 pack', 'pack count exceeds available stack values'),
+            ('9223372036854775807 pack', 'pack count exceeds available stack values'),
+            ('true pack', 'expected integer'),
+            ('pack', 'stack underflow'),
+            ('"array" array-length', 'expected array'),
+            ('0 pack -1 array-at', 'array index out of range'),
+            ('0 pack 0 array-at', 'array index out of range'),
+            ('42 1 pack 1 array-at', 'array index out of range'),
+            ('42 1 pack 9223372036854775807 array-at', 'array index out of range'),
+            ('0 pack true array-at', 'expected integer'),
+            ('true 0 array-at', 'expected array'),
+            ('0 array-at', 'stack underflow'),
+            ('array-length', 'stack underflow'),
+            ('0 pack 0 pack =', 'array equality is not supported'),
+            ('0 pack dup !=', 'array equality is not supported'),
+            ('0 pack 0 byte-at', 'expected string'),
+            ('"text" "" split', 'split requires a nonempty delimiter'),
+            ('false "," split', 'expected string'),
+            ('"text" false split', 'expected string'),
+            ('"," split', 'stack underflow'),
+            ('"array" "," join', 'expected array'),
+            ('0 pack false join', 'expected string'),
+            ('1 1 pack "," join', 'join requires string elements'),
+            ('"first" 0 pack 2 pack "," join', 'join requires string elements'),
+            ('"," join', 'stack underflow'),
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+
+    def test_native_collection_limits(self):
+        self.check_program('0 arg "," split dup array-length say "," join byte-length say',
+                           [',' * 4094])
+        self.check_program('0 arg "," split', [',' * 4095], status=1,
+                           diagnostic='split exceeds 4095 element limit')
+        half_mib = '"x" ' + 'dup concat ' * 19
+        self.check_program(half_mib + 'dup 2 pack "" join byte-length say')
+        self.check_program(half_mib + 'dup 2 pack "!" join', status=1,
+                           diagnostic='joined string exceeds 1 MiB limit')
+        one_mib = half_mib + 'dup concat '
+        self.check_program('"" "" 2 pack ' + one_mib + 'join byte-length say')
+        self.check_program('"" "" "" 3 pack ' + one_mib + 'join', status=1,
+                           diagnostic='joined string exceeds 1 MiB limit')
+        self.check_program(one_mib + '"," split dup array-length say "" join byte-length say')
+
     def test_malformed_strings_preserve_output(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
@@ -229,7 +301,7 @@ class NativeTests(unittest.TestCase):
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
             for program in ['unknown', '{ 42 } call', 'define x { 1 } x',
-                            '9223372036854775808', '1;system(0)', '0 pack']:
+                            '9223372036854775808', '1;system(0)', 'read-file']:
                 source.write_text(program)
                 for host in HOSTS:
                     output.write_bytes(b'keep this')

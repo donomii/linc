@@ -1,0 +1,5 @@
+// Replace an exact delimiter in text, preserving leading/trailing empty fields.
+// ./kitten examples/replace-fields.ktn 'one,,three,' ',' ' / '
+// Or: make native NATIVE_SOURCE=examples/replace-fields.ktn
+//     ./build/native-program 'one,,three,' ',' ' / '
+0 arg 1 arg split 2 arg join say

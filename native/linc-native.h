@@ -13,15 +13,21 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define N_STACK_LIMIT 4096
+#define N_ARRAY_LIMIT (N_STACK_LIMIT - 1)
 #define N_STRING_LIMIT (1024u * 1024u)
 #define N_MEMORY_LIMIT (128u * 1024u * 1024u)
 
-typedef enum { N_INTEGER, N_BOOLEAN, N_STRING } NType;
+typedef struct NArray NArray;
+typedef enum { N_INTEGER, N_BOOLEAN, N_STRING, N_ARRAY } NType;
 typedef struct {
     NType type;
-    union { int64_t integer; bool boolean; const char *string; } as;
+    union {
+        int64_t integer; bool boolean; const char *string; const NArray *array;
+    } as;
 } NValue;
-static NValue n_stack[4096];
+struct NArray { size_t length; NValue items[]; };
+static NValue n_stack[N_STACK_LIMIT];
 static size_t n_size, n_step;
 static int n_argc;
 static char **n_argv;
@@ -72,7 +78,7 @@ static inline void n_need(size_t count) {
     if (n_size < count) n_fail("stack underflow");
 }
 static inline void n_push(NValue value) {
-    if (n_size == 4096) n_fail("stack overflow");
+    if (n_size == N_STACK_LIMIT) n_fail("stack overflow");
     n_stack[n_size++] = value;
 }
 static inline void n_push_i(int64_t n) { n_push((NValue){.type = N_INTEGER, .as.integer = n}); }
@@ -84,6 +90,7 @@ static inline NValue n_pop(NType type) {
     if (value.type != type) {
         if (type == N_INTEGER) n_fail("expected integer");
         if (type == N_BOOLEAN) n_fail("expected boolean");
+        if (type == N_ARRAY) n_fail("expected array");
         n_fail("expected string");
     }
     return value;
@@ -133,7 +140,8 @@ static inline void n_equal(bool negate) {
     if (a.type == b.type) {
         if (a.type == N_INTEGER) equal = a.as.integer == b.as.integer;
         else if (a.type == N_BOOLEAN) equal = a.as.boolean == b.as.boolean;
-        else equal = !strcmp(a.as.string, b.as.string);
+        else if (a.type == N_STRING) equal = !strcmp(a.as.string, b.as.string);
+        else n_fail("array equality is not supported");
     }
     n_push_b(negate ? !equal : equal);
 }
@@ -204,11 +212,86 @@ static inline void n_format_int(void) {
     if (length < 0 || (size_t)length >= sizeof(text)) n_fail("cannot format integer");
     n_push_s(n_copy_text(text, (size_t)length));
 }
+/* Callers bound lengths by N_ARRAY_LIMIT before allocating. */
+static inline NArray *n_new_array(size_t length) {
+    NArray *array = n_allocate(sizeof(*array) + length * sizeof(NValue));
+    array->length = length;
+    return array;
+}
+static inline void n_pack(void) {
+    int64_t count = n_pop(N_INTEGER).as.integer;
+    if (count < 0) n_fail("pack requires a nonnegative count");
+    if ((uint64_t)count > n_size) n_fail("pack count exceeds available stack values");
+    size_t length = (size_t)count; /* Bounded by the stack limit. */
+    NArray *array = n_new_array(length);
+    n_size -= length;
+    memcpy(array->items, n_stack + n_size, length * sizeof(NValue));
+    n_push((NValue){.type = N_ARRAY, .as.array = array});
+}
+static inline void n_array_length(void) {
+    n_push_i((int64_t)n_pop(N_ARRAY).as.array->length);
+}
+static inline void n_array_at(void) {
+    int64_t index = n_pop(N_INTEGER).as.integer;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    if (index < 0 || (uint64_t)index >= array->length) n_fail("array index out of range");
+    n_push(array->items[(size_t)index]);
+}
+static inline void n_split(void) {
+    const char *separator = n_pop(N_STRING).as.string;
+    const char *text = n_pop(N_STRING).as.string;
+    size_t separator_length = strlen(separator), text_length = strlen(text);
+    if (!separator_length) n_fail("split requires a nonempty delimiter");
+    if (text_length > N_STRING_LIMIT) n_fail("split input exceeds 1 MiB limit");
+    const char *start = text, *match;
+    size_t count = 1;
+    while ((match = strstr(start, separator))) {
+        if (count == N_ARRAY_LIMIT) n_fail("split exceeds 4095 element limit");
+        ++count;
+        start = match + separator_length;
+    }
+    NArray *array = n_new_array(count);
+    start = text;
+    for (size_t i = 0; i < count; ++i) {
+        match = strstr(start, separator);
+        size_t length = (size_t)((match ? match : text + text_length) - start);
+        array->items[i] = (NValue){.type = N_STRING, .as.string = n_copy_text(start, length)};
+        if (match) start = match + separator_length;
+    }
+    n_push((NValue){.type = N_ARRAY, .as.array = array});
+}
+static inline void n_join(void) {
+    const char *separator = n_pop(N_STRING).as.string;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    size_t separator_length = strlen(separator), length = 0;
+    for (size_t i = 0; i < array->length; ++i) {
+        if (array->items[i].type != N_STRING) n_fail("join requires string elements");
+        if (i) {
+            if (separator_length > N_STRING_LIMIT - length) n_fail("joined string exceeds 1 MiB limit");
+            length += separator_length;
+        }
+        size_t item_length = strlen(array->items[i].as.string);
+        if (item_length > N_STRING_LIMIT - length) n_fail("joined string exceeds 1 MiB limit");
+        length += item_length;
+    }
+    char *text = n_allocate(length + 1), *cursor = text;
+    for (size_t i = 0; i < array->length; ++i) {
+        if (i) {
+            memcpy(cursor, separator, separator_length);
+            cursor += separator_length;
+        }
+        size_t item_length = strlen(array->items[i].as.string);
+        memcpy(cursor, array->items[i].as.string, item_length);
+        cursor += item_length;
+    }
+    n_push_s(text);
+}
 static inline void n_fail_word(void) { n_fail(n_pop(N_STRING).as.string); }
 static inline void n_display(NValue value) {
     if (value.type == N_INTEGER) printf("%" PRId64, value.as.integer);
     else if (value.type == N_BOOLEAN) fputs(value.as.boolean ? "true" : "false", stdout);
-    else fputs(value.as.string, stdout);
+    else if (value.type == N_STRING) fputs(value.as.string, stdout);
+    else fputs("<array>", stdout);
 }
 static inline void n_print(int mode) {
     if (mode == 2) {

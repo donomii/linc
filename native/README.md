@@ -6,9 +6,9 @@ executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Its own source still uses definitions, quotations, arrays, and
-file operations that this stage cannot compile. String literals, basic string
-operations, and a byte-oriented lexer are now supported.
+compiler yet**. Its own source still uses definitions, quotations, and file
+operations that this stage cannot compile. Strings, basic collections, and a
+byte-oriented lexer are now supported.
 
 ## Build and run
 
@@ -46,6 +46,7 @@ program data; it has no interpreter options such as `-e` or `--help`.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice concat`.
+- `pack array-length array-at split join`.
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
@@ -62,7 +63,7 @@ make native NATIVE_SOURCE=examples/native-greeting.ktn
 ```
 
 Strings can also come from program arguments. Definitions, quotations,
-combinators, collections, file operations, and words outside the list remain
+combinators, file operations, and words outside the list remain
 unsupported. Unsupported tokens fail compilation before the output file is
 opened. Integer constants are range checked and canonicalized, including
 `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
@@ -82,10 +83,30 @@ make native NATIVE_SOURCE=examples/label-sum.ktn
 ./build/native-program 10 -3   # Total: 7 units
 ```
 
-Constructed strings are limited to 1 MiB each and retained in a native runtime
-arena until exit. Duplicating a value shares its string; dropping it does not
-reclaim the allocation. The arena frees all allocations on normal completion
-and on runtime errors, after printing any arena-backed error message. Its
+`pack` collects a nonnegative number of values in stack order. Arrays may mix
+scalars and nested arrays, retain element types, and support zero-based
+`array-at` and `array-length`. Their 4,095-element limit matches the interpreters;
+`pack` also requires that many available stack values. Arrays print as `<array>`.
+Equality between two arrays remains an error, including comparing an array with
+itself; an array and a scalar compare unequal.
+
+`split` matches exact, nonempty byte delimiters without overlapping matches and
+preserves leading, trailing, and consecutive empty fields. An empty input gives
+one empty field. `join` accepts only string elements and inserts its separator
+between fields; an empty array produces an empty string. Both preserve raw bytes
+and use the same 1 MiB string and 4,095-element limits as the interpreters. For
+example, delimiter replacement now runs natively:
+
+```sh
+make native NATIVE_SOURCE=examples/replace-fields.ktn
+./build/native-program 'one,,three,' ',' ' / '  # one /  / three /
+```
+
+Constructed strings are limited to 1 MiB each. Runtime-created strings and arrays
+are retained in a native arena until exit. Duplicating a value shares its storage;
+`pack` copies value slots while sharing their immutable contents. Dropping a value
+does not reclaim its allocation. The arena frees all allocations on normal
+completion and on runtime errors, after printing any arena-backed error message. Its
 128 MiB allocation budget includes payloads and aligned allocation headers,
 using the C interpreter's accounting layout. Native literals remain in static
 storage and arguments are borrowed, so neither counts toward the arena budget.
@@ -118,8 +139,10 @@ the interpreters. It also checks generated arithmetic, every non-NUL literal
 byte, escapes, comment boundaries, malformed input, and that rejected input
 leaves existing output unchanged. String-operation checks include bounds and
 type errors, full-range integer formatting, the 1 MiB size boundary, retained
-values, and arena exhaustion. Native test programs run
-with their source removed and an empty executable search path. `make sanitize`
+values, and arena exhaustion. Collection checks include mixed/nested arrays,
+unsupported equality, empty fields, byte delimiters, and element/size limits.
+Native test programs run with their source removed and an empty executable
+search path. `make sanitize`
 also runs this suite using the sanitized C host and builds the generated native
 programs with AddressSanitizer and UndefinedBehaviorSanitizer.
 
@@ -127,7 +150,7 @@ The next stages are:
 
 1. Add quotations and named definitions, retaining direct compiled calls and
    shared semantics; improve lexer diagnostics and large-literal efficiency.
-2. Add the collection, control-flow, and file primitives used by `compile.ktn`.
+2. Add quotation combinators and the file primitives used by `compile.ktn`.
 3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
    native compiler to rebuild its own source.
 4. Require successive native compiler stages to emit identical C and pass the

@@ -393,6 +393,11 @@ Inputs remain unchanged, and all bytes are preserved without text decoding.
 "a,,b," "," split "," join say              // a,,b,
 ```
 
+`./kitten examples/replace-fields.ktn "one,,three," "," " / "` replaces the
+exact comma delimiter with ` / ` while preserving empty fields. The example
+also works with the Rust interpreter and the native compiler's current subset;
+it treats its arguments as plain bytes, without CSV quoting or escaping.
+
 `./kitten examples/crlf-to-lf.ktn input.txt output.txt` replaces CRLF pairs with
 LF bytes. It preserves existing LF bytes, lone CR bytes, empty lines, and whether
 the file ends in a newline. It reads and converts the entire input before opening
