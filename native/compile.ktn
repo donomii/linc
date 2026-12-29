@@ -1,53 +1,56 @@
 // Linc bootstrap compiler, written in Linc. SPDX-License-Identifier: MIT
 // Usage: kitten[-rs] native/compile.ktn input.ktn output.c
-// This stage emits native C for a straight-line subset; it cannot yet compile itself.
+// This stage emits native C for a quotation-capable subset; it cannot yet compile itself.
 
-define compile-word {
-    dup "true" = { drop "n_push_b(true);" } {
-    dup "false" = { drop "n_push_b(false);" } {
+// Group by byte length to keep common-token lookup within the host step budget.
+define compile-word-3 {
     dup "dup" = { drop "n_stack_word(0);" } {
-    dup "drop" = { drop "n_stack_word(1);" } {
-    dup "swap" = { drop "n_stack_word(2);" } {
-    dup "over" = { drop "n_stack_word(3);" } {
     dup "rot" = { drop "n_stack_word(4);" } {
+    dup "not" = { drop "n_logic(0);" } {
+    dup "and" = { drop "n_logic(1);" } {
+    dup "arg" = { drop "n_arg();" } {
+    dup "say" = { drop "n_print(1);" } {
+    dup "dip" = { drop "n_dip();" } {
+    dup "map" = { drop "n_transform(false);" } {
+    "unsupported native token: " swap concat fail
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+}
+define compile-word-1 {
     dup "+" = { drop "n_arithmetic('+');" } {
     dup "-" = { drop "n_arithmetic('-');" } {
     dup "*" = { drop "n_arithmetic('*');" } {
     dup "/" = { drop "n_arithmetic('/');" } {
     dup "%" = { drop "n_arithmetic('%');" } {
     dup "<" = { drop "n_compare(0);" } {
-    dup "<=" = { drop "n_compare(1);" } {
     dup ">" = { drop "n_compare(2);" } {
-    dup ">=" = { drop "n_compare(3);" } {
     dup "=" = { drop "n_equal(false);" } {
-    dup "!=" = { drop "n_equal(true);" } {
-    dup "not" = { drop "n_logic(0);" } {
-    dup "and" = { drop "n_logic(1);" } {
-    dup "or" = { drop "n_logic(2);" } {
-    dup "arg-count" = { drop "n_arg_count();" } {
-    dup "arg" = { drop "n_arg();" } {
-    dup "parse-int" = { drop "n_parse_int(false);" } {
-    dup "try-parse-int" = { drop "n_parse_int(true);" } {
-    dup "byte-length" = { drop "n_byte_length();" } {
-    dup "byte-at" = { drop "n_byte_at();" } {
-    dup "byte-slice" = { drop "n_byte_slice();" } {
-    dup "concat" = { drop "n_concat();" } {
-    dup "format-int" = { drop "n_format_int();" } {
+    "unsupported native token: " swap concat fail
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
+}
+define compile-word-4 {
+    dup "true" = { drop "n_push_b(true);" } {
+    dup "drop" = { drop "n_stack_word(1);" } {
+    dup "swap" = { drop "n_stack_word(2);" } {
+    dup "over" = { drop "n_stack_word(3);" } {
     dup "pack" = { drop "n_pack();" } {
-    dup "array-length" = { drop "n_array_length();" } {
-    dup "array-at" = { drop "n_array_at();" } {
-    dup "split" = { drop "n_split();" } {
     dup "join" = { drop "n_join();" } {
     dup "fail" = { drop "n_fail_word();" } {
-    dup "print" = { drop "n_print(0);" } {
-    dup "say" = { drop "n_print(1);" } {
-    dup ".s" = { drop "n_print(2);" } {
-    dup "read-file" = { drop "n_read_file(false);" } {
-    dup "try-read-file" = { drop "n_read_file(true);" } {
-    dup "write-file" = { drop "n_write_file(false, false);" } {
-    dup "try-write-file" = { drop "n_write_file(true, false);" } {
-    dup "append-file" = { drop "n_write_file(false, true);" } {
-    dup "try-append-file" = { drop "n_write_file(true, true);" } {
+    dup "call" = { drop "n_call();" } {
+    dup "each" = { drop "n_each();" } {
     "unsupported native token: " swap concat fail
     } if
     } if
@@ -58,27 +61,116 @@ define compile-word {
     } if
     } if
     } if
+}
+define compile-word-2 {
+    dup "<=" = { drop "n_compare(1);" } {
+    dup ">=" = { drop "n_compare(3);" } {
+    dup "!=" = { drop "n_equal(true);" } {
+    dup "or" = { drop "n_logic(2);" } {
+    dup ".s" = { drop "n_print(2);" } {
+    dup "if" = { drop "n_if();" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
     } if
     } if
     } if
     } if
+}
+define compile-word-5 {
+    dup "false" = { drop "n_push_b(false);" } {
+    dup "split" = { drop "n_split();" } {
+    dup "print" = { drop "n_print(0);" } {
+    dup "times" = { drop "n_times();" } {
+    dup "while" = { drop "n_while();" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
     } if
     } if
     } if
+}
+define compile-word-6 {
+    dup "concat" = { drop "n_concat();" } {
+    dup "filter" = { drop "n_transform(true);" } {
+    "unsupported native token: " swap concat fail
+    } if
+    } if
+}
+define compile-word-7 {
+    dup "byte-at" = { drop "n_byte_at();" } {
+    "unsupported native token: " swap concat fail
+    } if
+}
+define compile-word-8 {
+    dup "array-at" = { drop "n_array_at();" } {
+    "unsupported native token: " swap concat fail
+    } if
+}
+define compile-word-9 {
+    dup "arg-count" = { drop "n_arg_count();" } {
+    dup "parse-int" = { drop "n_parse_int(false);" } {
+    dup "read-file" = { drop "n_read_file(false);" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
     } if
+}
+define compile-word-10 {
+    dup "byte-slice" = { drop "n_byte_slice();" } {
+    dup "format-int" = { drop "n_format_int();" } {
+    dup "write-file" = { drop "n_write_file(false, false);" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
     } if
+}
+define compile-word-11 {
+    dup "byte-length" = { drop "n_byte_length();" } {
+    dup "append-file" = { drop "n_write_file(false, true);" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
+}
+define compile-word-12 {
+    dup "array-length" = { drop "n_array_length();" } {
+    "unsupported native token: " swap concat fail
+    } if
+}
+define compile-word-13 {
+    dup "try-parse-int" = { drop "n_parse_int(true);" } {
+    dup "try-read-file" = { drop "n_read_file(true);" } {
+    "unsupported native token: " swap concat fail
     } if
     } if
+}
+define compile-word-14 {
+    dup "try-write-file" = { drop "n_write_file(true, false);" } {
+    "unsupported native token: " swap concat fail
+    } if
+}
+define compile-word-15 {
+    dup "try-append-file" = { drop "n_write_file(true, true);" } {
+    "unsupported native token: " swap concat fail
+    } if
+}
+define compile-word {
+    dup byte-length 3 = { compile-word-3 } {
+    dup byte-length 1 = { compile-word-1 } {
+    dup byte-length 4 = { compile-word-4 } {
+    dup byte-length 2 = { compile-word-2 } {
+    dup byte-length 5 = { compile-word-5 } {
+    dup byte-length 6 = { compile-word-6 } {
+    dup byte-length 7 = { compile-word-7 } {
+    dup byte-length 8 = { compile-word-8 } {
+    dup byte-length 9 = { compile-word-9 } {
+    dup byte-length 10 = { compile-word-10 } {
+    dup byte-length 11 = { compile-word-11 } {
+    dup byte-length 12 = { compile-word-12 } {
+    dup byte-length 13 = { compile-word-13 } {
+    dup byte-length 14 = { compile-word-14 } {
+    dup byte-length 15 = { compile-word-15 } {
+    "unsupported native token: " swap concat fail
     } if
     } if
     } if
@@ -131,10 +223,13 @@ define skip-junk {
 }
 define word-end {
     at-end { true } {
-        peek-byte dup whitespace { drop true } {
-            dup 34 = { drop true } {
-                dup 123 = { drop true } {
-                    125 = { true } { starts-comment } if
+        // Digits, letters, and intervening punctuation cannot delimit a word.
+        peek-byte dup 48 >= swap 122 <= and { false } {
+            peek-byte dup whitespace { drop true } {
+                dup 34 = { drop true } {
+                    dup 123 = { drop true } {
+                        125 = { true } { starts-comment } if
+                    } if
                 } if
             } if
         } if
@@ -186,23 +281,89 @@ define read-string {
     { 1 + } dip
     "n_tick(); n_push_s(\"" swap concat "\");\n" concat
 }
+// Braces return integer markers; ordinary instructions return generated text.
 define read-instruction {
     peek-byte 34 = { read-string } {
-        peek-byte dup 123 = swap 125 = or
-        { "unsupported native token: quotation delimiter" fail } { } if
-        read-word compile-token
+        peek-byte dup 123 = over 125 = or
+        { { 1 + } dip }
+        { drop read-word compile-token } if
     } if
 }
 
-// Keep emitted fragments below the cursor, then join once. Reserve stack room
-// for lexer/compiler temporaries instead of letting pack silently set the limit.
-// Loop state: instruction-fragments... source index fragment-count.
-0 arg read-file 0 0
+// Immutable reversed lists use false as the terminator and [tail value] links.
+// Flatten iteratively, then reverse the slots: no host recursion per token.
+define list-text {
+    0 { over false != } {
+        { dup 1 array-at swap 0 array-at } dip 1 +
+    } while
+    { drop } dip pack
+    dup array-length
+    { dup 0 > } { 1 - over over array-at rot rot } while
+    drop array-length pack "" join
+}
+
+// Compiler state: [token-count frames functions body quotation-depth].
+// Frames: [parent-frames parent-body quotation-id]. Functions and bodies are
+// fragment lists. Explicit frames let all 256 nesting levels compile without
+// consuming the host interpreter's call-depth budget.
+define token-count { 0 array-at }
+define frames { 1 array-at }
+define functions { 2 array-at }
+define body { 3 array-at }
+define quotation-depth { 4 array-at }
+define next-count {
+    token-count dup 4000 >=
+    { "native compiler exceeds 4000 token limit" fail } { } if 1 +
+}
+define quote-name { format-int "n_quote_" swap concat }
+define emit-instruction {
+    // [state instruction] keeps operands available while building the new state.
+    2 pack
+    dup 0 array-at next-count swap
+    dup 0 array-at frames swap
+    dup 0 array-at functions swap
+    dup 0 array-at body over 1 array-at 2 pack swap
+    0 array-at quotation-depth 5 pack
+}
+define open-quotation {
+    dup quotation-depth 256 >=
+    { "quotation nesting limit exceeded" fail } { } if
+    dup next-count swap
+    dup frames over body rot dup token-count swap { 3 pack } dip
+    dup functions swap
+    false swap
+    quotation-depth 1 + 5 pack
+}
+define quote-definition {
+    dup frames 2 array-at quote-name
+    "static void " swap concat "(void) {\n" concat
+    swap body list-text concat "}\n" concat
+}
+define close-quotation {
+    dup quotation-depth 0 = { "unexpected '}'" fail } { } if
+    dup token-count swap
+    dup frames 0 array-at swap
+    dup functions over quote-definition 2 pack swap
+    dup frames 1 array-at over frames 2 array-at quote-name
+    "n_tick(); n_push_q(" swap concat ");\n" concat 2 pack swap
+    quotation-depth 1 - 5 pack
+}
+define accept-instruction {
+    dup 123 = { drop open-quotation } {
+        dup 125 = { drop close-quotation } { emit-instruction } if
+    } if
+}
+
+// Cursor stays separate from the compiler state so lexer helpers stay simple.
+0 arg read-file 0
+0 false false false 0 5 pack
 { { skip-junk at-end not } dip swap } {
-    dup 4000 >= { "native compiler exceeds 4000 token limit" fail } { } if
-    { read-instruction } dip 1 + { rot rot } dip
+    { read-instruction } dip swap accept-instruction
 } while
-{ drop drop } dip pack "" join
-"#include \"linc-native.h\"\nint main(int argc, char **argv) {\n    n_init(argc, argv);\n"
-swap concat "    return n_finish();\n}\n" concat
+{ drop drop } dip
+dup quotation-depth 0 != { "expected '}' before end of input" fail } { } if
+dup functions list-text swap body list-text
+"int main(int argc, char **argv) {\n    n_init(argc, argv);\n"
+swap concat "    return n_finish();\n}\n" concat concat
+"#include \"linc-native.h\"\n" swap concat
 1 arg write-file

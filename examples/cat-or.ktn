@@ -1,4 +1,5 @@
 // Print a NUL-free file, or the supplied fallback text if reading fails.
+// Native: make native NATIVE_SOURCE=examples/cat-or.ktn NATIVE_OUTPUT=build/cat-or
 // Run: ./kitten examples/cat-or.ktn settings.txt "default settings"
 0 arg try-read-file
 { print }

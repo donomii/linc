@@ -19,16 +19,17 @@
 #define N_MEMORY_LIMIT (128u * 1024u * 1024u)
 
 typedef struct NArray NArray;
-typedef enum { N_INTEGER, N_BOOLEAN, N_STRING, N_ARRAY } NType;
+typedef void (*NQuotation)(void);
+typedef enum { N_INTEGER, N_BOOLEAN, N_STRING, N_ARRAY, N_QUOTATION } NType;
 typedef struct {
     NType type;
     union {
-        int64_t integer; bool boolean; const char *string; const NArray *array;
+        int64_t integer; bool boolean; const char *string; const NArray *array; NQuotation quotation;
     } as;
 } NValue;
 struct NArray { size_t length; NValue items[]; };
 static NValue n_stack[N_STACK_LIMIT];
-static size_t n_size, n_step;
+static size_t n_size, n_step, n_floor, n_depth;
 static int n_argc;
 static char **n_argv;
 
@@ -75,7 +76,7 @@ static inline void n_tick(void) {
     if (++n_step > 1000000) n_fail("execution step limit exceeded");
 }
 static inline void n_need(size_t count) {
-    if (n_size < count) n_fail("stack underflow");
+    if (n_size - n_floor < count) n_fail("stack underflow");
 }
 static inline void n_push(NValue value) {
     if (n_size == N_STACK_LIMIT) n_fail("stack overflow");
@@ -90,6 +91,7 @@ static inline NValue n_pop(NType type) {
     if (value.type != type) {
         if (type == N_INTEGER) n_fail("expected integer");
         if (type == N_BOOLEAN) n_fail("expected boolean");
+        if (type == N_QUOTATION) n_fail("expected quotation");
         if (type == N_ARRAY) n_fail("expected array");
         n_fail("expected string");
     }
@@ -141,6 +143,7 @@ static inline void n_equal(bool negate) {
         if (a.type == N_INTEGER) equal = a.as.integer == b.as.integer;
         else if (a.type == N_BOOLEAN) equal = a.as.boolean == b.as.boolean;
         else if (a.type == N_STRING) equal = !strcmp(a.as.string, b.as.string);
+        else if (a.type == N_QUOTATION) n_fail("quotation equality is not supported");
         else n_fail("array equality is not supported");
     }
     n_push_b(negate ? !equal : equal);
@@ -221,12 +224,79 @@ static inline NArray *n_new_array(size_t length) {
 static inline void n_pack(void) {
     int64_t count = n_pop(N_INTEGER).as.integer;
     if (count < 0) n_fail("pack requires a nonnegative count");
-    if ((uint64_t)count > n_size) n_fail("pack count exceeds available stack values");
+    if ((uint64_t)count > n_size - n_floor) n_fail("pack count exceeds available stack values");
     size_t length = (size_t)count; /* Bounded by the stack limit. */
     NArray *array = n_new_array(length);
     n_size -= length;
     memcpy(array->items, n_stack + n_size, length * sizeof(NValue));
     n_push((NValue){.type = N_ARRAY, .as.array = array});
+}
+/* Quotations are static compiled functions, shared by value like interpreter
+ * quotation nodes. Calls count depth even when the body is empty. */
+static inline void n_push_q(NQuotation body) {
+    n_push((NValue){.type = N_QUOTATION, .as.quotation = body});
+}
+static inline void n_execute(NQuotation body) {
+    if (++n_depth > 256) n_fail("call depth limit exceeded");
+    body();
+    --n_depth;
+}
+static inline void n_call(void) { n_execute(n_pop(N_QUOTATION).as.quotation); }
+static inline void n_dip(void) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    n_need(1);
+    NValue saved = n_stack[--n_size];
+    n_execute(body);
+    n_push(saved);
+}
+static inline void n_if(void) {
+    NQuotation otherwise = n_pop(N_QUOTATION).as.quotation;
+    NQuotation then = n_pop(N_QUOTATION).as.quotation;
+    bool condition = n_pop(N_BOOLEAN).as.boolean;
+    n_execute(condition ? then : otherwise);
+}
+static inline void n_times(void) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    int64_t count = n_pop(N_INTEGER).as.integer;
+    if (count < 0) n_fail("times requires a nonnegative count");
+    for (int64_t i = 0; i < count; ++i) { n_tick(); n_execute(body); }
+}
+static inline void n_while(void) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    NQuotation condition = n_pop(N_QUOTATION).as.quotation;
+    for (;;) {
+        n_tick();
+        n_execute(condition);
+        if (!n_pop(N_BOOLEAN).as.boolean) break;
+        n_execute(body);
+    }
+}
+static inline void n_each(void) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    for (size_t i = 0; i < array->length; ++i) {
+        n_tick(); n_push(array->items[i]); n_execute(body);
+    }
+}
+static inline void n_transform(bool filtering) {
+    NQuotation body = n_pop(N_QUOTATION).as.quotation;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    NArray *result = n_new_array(array->length);
+    result->length = 0;
+    size_t saved_floor = n_floor, base = n_size;
+    n_floor = base;
+    for (size_t i = 0; i < array->length; ++i) {
+        n_tick(); n_push(array->items[i]); n_execute(body);
+        if (n_size != base + 1)
+            n_fail(filtering ? "filter quotation must leave exactly one value"
+                             : "map quotation must leave exactly one value");
+        if (filtering) {
+            if (n_pop(N_BOOLEAN).as.boolean)
+                result->items[result->length++] = array->items[i];
+        } else result->items[result->length++] = n_stack[--n_size];
+    }
+    n_floor = saved_floor;
+    n_push((NValue){.type = N_ARRAY, .as.array = result});
 }
 static inline void n_array_length(void) {
     n_push_i((int64_t)n_pop(N_ARRAY).as.array->length);
@@ -346,12 +416,13 @@ static inline void n_display(NValue value) {
     if (value.type == N_INTEGER) printf("%" PRId64, value.as.integer);
     else if (value.type == N_BOOLEAN) fputs(value.as.boolean ? "true" : "false", stdout);
     else if (value.type == N_STRING) fputs(value.as.string, stdout);
+    else if (value.type == N_QUOTATION) fputs("<quotation>", stdout);
     else fputs("<array>", stdout);
 }
 static inline void n_print(int mode) {
     if (mode == 2) {
-        for (size_t i = 0; i < n_size; ++i) {
-            if (i) putchar(' ');
+        for (size_t i = n_floor; i < n_size; ++i) {
+            if (i != n_floor) putchar(' ');
             n_display(n_stack[i]);
         }
     } else { n_need(1); n_display(n_stack[--n_size]); }

@@ -1,4 +1,5 @@
 // Sum the squares of comma-separated decimal integers.
+// Native: make native NATIVE_SOURCE=examples/sum-squares.ktn NATIVE_OUTPUT=build/squares
 // Run: ./kitten examples/sum-squares.ktn "2,-3,4"
 0 arg "," split { parse-int dup * } map
 0 swap { + } each say

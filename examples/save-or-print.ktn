@@ -1,4 +1,5 @@
 // Save text to a file, or print the retained text if saving fails.
+// Native: make native NATIVE_SOURCE=examples/save-or-print.ktn NATIVE_OUTPUT=build/save-or-print
 // A failed write may still change the file; this does not roll back writes.
 // Run: ./kitten examples/save-or-print.ktn output.txt "Hello!"
 1 arg dup 0 arg try-write-file

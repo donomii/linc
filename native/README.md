@@ -6,8 +6,8 @@ executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Its own source still uses definitions and quotation combinators
-that this stage cannot compile. Strings, basic collections, file operations,
+compiler yet**. Its own source still uses named definitions, which this stage
+cannot compile. Strings, collections, file operations, quotations, all existing combinators,
 and a byte-oriented lexer are now supported.
 
 ## Build and run
@@ -43,6 +43,8 @@ program data; it has no interpreter options such as `-e` or `--help`.
 
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
 - `dup drop swap over rot`.
+- `{ ... }` quotations, including nested quotations and quotation values in arrays.
+- `call dip if times while each map filter`.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice concat`.
@@ -63,13 +65,46 @@ make native NATIVE_SOURCE=examples/native-greeting.ktn
 ./build/native-program Linc
 ```
 
-Strings can also come from program arguments. Definitions, quotations,
-combinators, and words outside the list remain unsupported. Unsupported tokens
-fail compilation before the output file is opened. Integer constants are range checked and canonicalized, including
+Strings can also come from program arguments. Named definitions and words outside
+the list remain unsupported. Unsupported tokens fail compilation before the
+output file is opened. Integer constants are range checked and canonicalized, including
 `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
 so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Literal strings live in static storage in the native
 executable and need no allocation or interpreter at runtime.
+
+Quotations compile to static C functions, with typed function pointers as runtime
+values. Nested functions are emitted before their parents; the generated program
+has no source parser or runtime word dispatcher. Constructing or retrieving a
+quotation does not execute it. `call`, `dip`, `if`, `times`, and `while` use the
+same strict operand types and stack behavior as the interpreters. Quotes and
+braces inside strings or comments do not alter nesting. Missing/extra closing
+braces and nesting beyond 256 levels are compile errors that preserve an
+existing output file.
+
+`each` visits array elements in order. `map` and `filter` hide lower stack values
+while running each body, including through nested combinators, and check that
+exactly one result remains. `filter` also requires a boolean result. An empty
+array skips the body. Quotations can be stored, shared, printed as `<quotation>`,
+and compared to different value types; equality between two quotations is an
+error. Stack effects are checked at runtime, not inferred statically.
+
+For example, these existing programs now run natively:
+
+```sh
+make native NATIVE_SOURCE=examples/sum-squares.ktn NATIVE_OUTPUT=build/squares
+./build/squares '2,-3,4'   # 29
+make native NATIVE_SOURCE=examples/nonempty-lines.ktn NATIVE_OUTPUT=build/nonempty
+./build/nonempty input.txt output.txt
+make native NATIVE_SOURCE=examples/cat-or.ktn NATIVE_OUTPUT=build/cat-or
+./build/cat-or settings.txt 'default settings'
+```
+
+Unsupported words are rejected even inside an uncalled quotation. This is an
+intentional bootstrap restriction: the interpreters instead diagnose an unknown
+word only when execution reaches it. Named recursion and forward references
+remain unavailable until definitions compile. Recursion through quotation values
+already works and is subject to the same 256-level call-depth limit.
 
 `byte-at` reads an unsigned byte (0–255), `byte-slice` copies an exact byte range,
 `concat` creates a string from two strings, and `format-int` formats the full
@@ -146,24 +181,33 @@ make native NATIVE_SOURCE=examples/crlf-to-lf.ktn NATIVE_OUTPUT=build/normalize
 ```
 
 Both examples finish reading before opening the destination, so using the same
-path is supported and read failures preserve the destination. Programs that use
-`try-*` flags with quotation-based branching still need an interpreter until
-native combinators are available.
+path is supported and read failures preserve the destination. Recoverable `try-*`
+flags can now drive native quotation branches, as demonstrated by `cat-or.ktn`
+and `save-or-print.ktn`. Earlier file effects remain if a later quotation fails.
 
 The compiler reads and translates the entire input before writing. It inherits
 the host's 1 MiB text limits, execution budget, and allocation budget. It accepts
-at most 4,000 source tokens, reserving data-stack space for compiler temporaries;
-other host limits can be reached sooner. Whitespace and comments no longer count
-as `split` fields. Emitted instruction fragments are joined once at the end.
+at most 4,000 source tokens across all bodies (each opening brace counts as a
+quotation token; closing braces do not count), reserving data-stack space for
+compiler temporaries. Other host limits can be reached sooner. Whitespace and
+comments do not count as tokens. Explicit frame records track nested quotations
+without recursive host calls. Bodies and function definitions use immutable
+fragment lists, flattened iteratively and joined after each body is complete.
+Vocabulary lookup groups words by byte length to reduce host execution cost.
 Encoding an individual string still repeatedly concatenates its escaped bytes,
 so large literals can exhaust the host's allocation or execution budget before
 the text limit. Output writes are non-atomic. Compilation diagnostics currently
 point into the compiler source, rather than the input source being compiled.
 
 The native runtime uses the same checked arithmetic, strict types, operand order,
-4,096-value stack, and output behavior for this subset. It counts each source
-token as an instruction. Diagnostics currently report an instruction index,
-not source lines and columns; error wording may be less detailed than the
+4,096-value stack, and output behavior for this subset. It counts each
+executed source token as an instruction. Every `times`, `each`, `map`, and `filter`
+iteration and every `while` condition check also consumes one step, including
+empty bodies and the final false condition. Execution is capped at 1,000,000
+steps and call depth at 256; iterations do not accumulate call depth. Native
+quotation functions use static storage instead of arena-allocated parser nodes,
+so exact allocation exhaustion points can differ. Diagnostics currently report
+an executed-instruction index, not source lines and columns; error wording may be less detailed than the
 interpreters. No static stack-effect inference is claimed.
 
 ## Validation and next bootstrap stages
@@ -182,16 +226,18 @@ resulting bytes as well as status and output. They cover same-path copies,
 recoverable failures, type checks before truncation, size/NUL rejection, and
 handle closure under a low descriptor limit. Buffered-write checks use `/dev/full`
 when available; descriptor-limit checks require Unix, as does the Rust host.
-Native test programs run with their source removed and an empty executable
-search path. `make sanitize`
-also runs this suite using the sanitized C host and builds the generated native
+Quotation checks cover nested/first-class values, branch and loop behavior,
+map/filter stack isolation, malformed braces, nesting/call/step limits, retained
+values, and file effects inside bodies. Native test programs run with their
+source removed and an empty executable search path. `make sanitize` also runs this suite using the sanitized C host and builds the generated native
 programs with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 The next stages are:
 
-1. Add quotations and named definitions, retaining direct compiled calls and
-   shared semantics; improve lexer diagnostics and large-literal efficiency.
-2. Add quotation combinators used by `compile.ktn`, with shared stack semantics.
+1. Add named definitions and forward references with direct compiled calls and
+   shared name validation; preserve the interpreters' top-level definition rules.
+2. Improve compiler efficiency and source diagnostics so its full source fits
+   the documented host resource budgets.
 3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
    native compiler to rebuild its own source.
 4. Require successive native compiler stages to emit identical C and pass the

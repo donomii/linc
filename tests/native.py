@@ -114,6 +114,99 @@ class NativeTests(unittest.TestCase):
         self.check_program('"before"say "error %s // literal"fail',
                            status=1, diagnostic='error %s // literal')
 
+    def test_native_quotations_and_control_flow(self):
+        self.check_program('{} dup .s say 1 = say '
+                           '{6 7 *}1 pack 0 array-at call say '
+                           '10 "saved" {2 *} dip say say '
+                           'true {"yes"} {"wrong" fail} if say '
+                           'false {"wrong" fail} {{"nested"}call} if say '
+                           '0 10 {1 +} times say 0 {"wrong" fail} times '
+                           '3 {dup 0 >} {dup say 1 -} while drop '
+                           '{99 false} {"wrong" fail} while say')
+        self.check_program('{"{ // }"say// } ignored\n {42}call}call')
+        self.check_program('0 10 { 5 { 1 + } times } times say')
+        # A quotation can return another quotation, be shared, or live in arrays.
+        self.check_program('{{1 +}} call dup 2 pack 10 swap {call} each say')
+        for example, args in [('sum-squares', ['2,-3,4']), ('sum-to', ['100']),
+                              ('sum-valid', ['10', 'bad', '-3']),
+                              ('reverse-args', ['one', 'two', 'three'])]:
+            self.check_program((ROOT / 'examples' / (example + '.ktn')).read_bytes(), args)
+
+    def test_native_collection_combinators(self):
+        for source in [
+            '99 1 2 2 pack { 10 * } map { say } each say',
+            '0 pack { "never" fail } map array-length say',
+            '0 pack { "never" fail } filter array-length say',
+            '1 true "cat" {} 4 pack {} map { say } each',
+            '1 2 2 pack dup { 1 + } map { say } each { say } each',
+            '1 2 2 pack 3 1 pack 2 pack { { 1 + } map } map { {say} each } each',
+            '1 2 2 pack 1 pack { 0 swap { + } each } map { say } each',
+            '99 1 1 pack { .s } map drop say',
+            '99 3 -1 2 3 4 pack { 0 > } filter { say } each say',
+            '1 2 2 pack { drop false } filter array-length say',
+            'false true false true 4 pack {} filter { say } each',
+            '99 1 2 2 pack 1 pack { 42 swap { 1 > } filter 0 array-at + } map '
+            '{say} each say',
+            '99 true 1 pack { .s } filter drop say',
+            '4095 {1} times 4095 pack {2 *} map 4094 array-at say',
+            '4095 {true} times 4095 pack {} filter array-length say',
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source)
+
+    def test_native_combinator_failures(self):
+        cases = [
+            ('1 call', 'expected quotation'), ('call', 'stack underflow'),
+            ('{} dip', 'stack underflow'), ('1 {} {} if', 'expected boolean'),
+            ('true 1 {} if', 'expected quotation'),
+            ('-1 {} times', 'times requires a nonnegative count'),
+            ('true {} times', 'expected integer'),
+            ('{} {} while', 'stack underflow'), ('{1} {} while', 'expected boolean'),
+            ('{} {} =', 'quotation equality'), ('{} dup !=', 'quotation equality'),
+            ('1 {} each', 'expected array'), ('0 pack 1 each', 'expected quotation'),
+            ('1 1 pack {drop} map', 'map quotation must leave exactly one value'),
+            ('1 1 pack {dup} map', 'map quotation must leave exactly one value'),
+            ('true 1 pack {dup} filter', 'filter quotation must leave exactly one value'),
+            ('true 1 pack {drop} filter', 'filter quotation must leave exactly one value'),
+            ('1 1 pack {} filter', 'expected boolean'),
+            ('99 1 1 pack {2 pack} map', 'pack count exceeds available stack values'),
+            ('99 true 1 pack {2 pack} filter', 'pack count exceeds available stack values'),
+            ('{dup call} dup call', 'call depth limit exceeded'),
+            ('4097 {1} times', 'stack overflow'),
+            ('{true} {} while', 'execution step limit exceeded'),
+            ('4095 {1} times 4095 pack 250 {{} map} times', 'execution step limit exceeded'),
+            ('4095 {true} times 4095 pack 250 {{} filter} times', 'execution step limit exceeded'),
+            ('4095 {1} times 4095 pack 250 {dup {drop} each} times', 'execution step limit exceeded'),
+        ]
+        for combinator in ('map', 'filter'):
+            for body in ('drop drop', 'swap', 'over', 'rot', 'drop dup', '{drop} dip',
+                         '{drop drop} call', '1 1 pack {drop drop} map'):
+                cases.append((f'99 1 1 pack {{{body}}} {combinator}', 'stack underflow'))
+        for source, diagnostic in cases:
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+
+    def test_native_quotation_limits(self):
+        self.check_program('{' * 256 + '42 say' + '}call ' * 256)
+        # Literal quotation bodies do not execute until called; each iteration
+        # still consumes a step even when the body is empty.
+        self.check_program('999997 {} times')
+        self.check_program('999998 {} times', status=1, diagnostic='execution step limit exceeded')
+
+    def test_native_quotation_file_effects(self):
+        for filename in ('present', 'missing', 'invalid'):
+            self.check_program((ROOT / 'examples' / 'cat-or.ktn').read_bytes(),
+                               [filename, 'fallback'], files={'present': b'contents', 'invalid': b'\0'})
+        for filename in ('saved', 'missing/destination'):
+            self.check_program((ROOT / 'examples' / 'save-or-print.ktn').read_bytes(),
+                               [filename, 'hello'], files={'saved': b'old'})
+        self.check_program((ROOT / 'examples' / 'nonempty-lines.ktn').read_bytes(),
+                           ['lines', 'lines'], files={'lines': b'a\n\nb\n'},
+                           expected_files={'lines': b'a\nb\n'})
+        self.check_program('"first" "log" write-file 2 {"next" "log" append-file} times '
+                           'true {"stop" fail} {} if', status=1, diagnostic='stop',
+                           expected_files={'log': b'firstnextnext'})
+
     def test_native_string_operations(self):
         self.check_program('"" "" concat byte-length say '
                            '"cat" dup "s" concat say say '
@@ -326,7 +419,7 @@ class NativeTests(unittest.TestCase):
                            '"good" read-file say say', files={'good': b'saved', 'bad': b'\0'},
                            expected_files={'good': b'saved', 'bad': b'\0'}, descriptor_limit=32)
 
-    def test_malformed_strings_preserve_output(self):
+    def test_malformed_syntax_preserves_output(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
@@ -336,6 +429,9 @@ class NativeTests(unittest.TestCase):
                 (b'"bad\\q"', b'unknown string escape'),
                 (b'"bad\\0"', b'unknown string escape'),
                 (b'"bad\\x41"', b'unknown string escape'),
+                (b'42 say {', b"expected '}' before end of input"),
+                (b'42 say }', b"unexpected '}'"),
+                (b'{' * 257 + b'}' * 257, b'quotation nesting limit exceeded'),
             ]:
                 with self.subTest(program=program):
                     source.write_bytes(program)
@@ -399,8 +495,8 @@ class NativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
-            for program in ['unknown', '{ 42 } call', 'define x { 1 } x',
-                            '9223372036854775808', '1;system(0)', 'call']:
+            for program in ['unknown', '{unknown} drop', 'define x { 1 } x',
+                            '9223372036854775808', '1;system(0)']:
                 source.write_text(program)
                 for host in HOSTS:
                     output.write_bytes(b'keep this')
