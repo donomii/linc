@@ -1035,6 +1035,84 @@ class LanguageTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), b'after')
             self.assertFalse(missing.exists())
 
+    def test_append_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for word in ['append-file', 'try-append-file']:
+                path = Path(directory) / (word + ' 猫.txt')
+                expected = b''
+                for content in [b'', b'first\r\n', '猫\n'.encode(), b'', b'\x80\xff']:
+                    with self.subTest(word=word, content=content):
+                        result = subprocess.run(
+                            [BINARY, '-e', f'99 0 arg dup 1 arg {word} '
+                             + ('say ' if word.startswith('try-') else '') + 'print say',
+                             content, str(path)], capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        flag = b'true\n' if word.startswith('try-') else b''
+                        self.assertEqual(result.stdout, flag + content + b'99\n')
+                        self.assertEqual(result.stderr, b'')
+                        expected += content
+                        self.assertEqual(path.read_bytes(), expected)
+                # Appending does not read or validate the existing file's contents.
+                prefix = b'\x00\xff' + b'x' * (1024 * 1024)
+                path.write_bytes(prefix)
+                result = run(args=['-e', f'"tail" 0 arg {word}', str(path)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, '')
+                self.assertEqual(path.read_bytes(), prefix + b'tail')
+
+    def test_append_file_errors(self):
+        for word in ['append-file', 'try-append-file']:
+            self.bad(word, 'stack underflow')
+            self.bad(f'"text" 42 {word}', 'expected string')
+            self.bad(f'define {word} {{}}', 'invalid or reserved')
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'keep.txt'
+                path.write_bytes(b'keep this')
+                missing = Path(directory) / 'new.txt'
+                for target in [path, missing]:
+                    for source, message in [('0 arg', 'stack underflow'),
+                                            ('42 0 arg', 'expected string')]:
+                        result = run(args=['-e', f'{source}\n{word}', str(target)])
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(f'<command>:2:1: error: {message}', result.stderr)
+                        self.assertEqual(path.read_bytes(), b'keep this')
+                        self.assertFalse(missing.exists())
+                cases = [(str(Path(directory) / 'missing' / 'out.txt'), '"text"', 'open'),
+                         (directory, '"text"', 'open')]
+                if os.path.exists('/dev/full'):
+                    cases += [('/dev/full', '"x"', '(write|close)'),
+                              ('/dev/full', '"x" 14 { dup concat } times', '(write|close)')]
+                for target, source, operation in cases:
+                    with self.subTest(word=word, target=target, source=source):
+                        result = run(args=['-e', f'{source} 0 arg\n{word} .s "after" say', target])
+                        if word.startswith('try-'):
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertEqual(result.stdout, 'false\nafter\n')
+                            self.assertEqual(result.stderr, '')
+                        else:
+                            self.assertEqual(result.returncode, 1, result.stderr)
+                            self.assertEqual(result.stdout, '')
+                            self.assertRegex(result.stderr,
+                                             rf'<command>:2:1: error: cannot {operation} file')
+
+    def test_append_line_example(self):
+        example = str(ROOT / 'examples' / 'append-line.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'events.log'
+            expected = b''
+            for message in ['started', '', '猫', 'two\nlines']:
+                result = run(args=[example, str(path), message])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, '')
+                expected += message.encode() + b'\n'
+                self.assertEqual(path.read_bytes(), expected)
+            path.write_bytes(b'unterminated')
+            result = run(args=[example, str(path), 'suffix'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(path.read_bytes(), b'unterminatedsuffix\n')
+
     def test_save_or_print_example(self):
         example = str(ROOT / 'examples' / 'save-or-print.ktn')
         with tempfile.TemporaryDirectory() as directory:

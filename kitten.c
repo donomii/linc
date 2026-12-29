@@ -143,7 +143,8 @@ static const char *const builtin_names[] = {
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
-    "try-parse-int", "try-read-file", "try-write-file", "pack", "array-length", "array-at", NULL
+    "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
+    "pack", "array-length", "array-at", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -452,12 +453,14 @@ static void run_word(const char *name, unsigned depth) {
         }
         push((Value){.type = STRING, .as.string = text ? text : ""});
         if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = text != NULL});
-    } else if (!strcmp(name, "write-file") || !strcmp(name, "try-write-file")) {
+    } else if (!strcmp(name, "write-file") || !strcmp(name, "try-write-file") ||
+               !strcmp(name, "append-file") || !strcmp(name, "try-append-file")) {
         const char *path = pop_type(STRING).as.string;
         const char *text = pop_type(STRING).as.string;
-        bool recoverable = !strcmp(name, "try-write-file"), success = false;
+        bool recoverable = !strncmp(name, "try-", 4), success = false;
+        const char *operation = recoverable ? name + 4 : name;
         size_t length = strlen(text);
-        FILE *output = fopen(path, "wb");
+        FILE *output = fopen(path, !strcmp(operation, "append-file") ? "ab" : "wb");
         if (!output && !recoverable) fail("cannot open file '%s': %s", path, strerror(errno));
         if (output) {
             size_t written = fwrite(text, 1, length, output);

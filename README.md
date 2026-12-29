@@ -144,6 +144,8 @@ changes them.
 | `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
 | `try-write-file` | `contents path -- boolean`; write a file and report success |
+| `append-file` | `contents path --`; append string bytes, creating the file if needed |
+| `try-append-file` | `contents path -- boolean`; append to a file and report success |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
 | `.s` | Print the visible stack from bottom to top without changing it |
@@ -448,6 +450,34 @@ the destination.
 `./kitten examples/save-or-print.ktn output.txt "Hello!"` saves the text to a
 file, or prints it to standard output if saving fails. The example retains a
 copy of the string for that fallback and adds no newline to either destination.
+
+`append-file` consumes a contents string and a path string, opens the file in
+binary append mode, writes the string's bytes at the end, and closes it. Existing
+bytes are preserved; a missing file is created. An empty string creates a missing
+file but adds nothing to an existing file. No newline is added automatically.
+Both operand types are checked before opening, and relative paths use the
+process's working directory. The existing file is never read, so it may exceed
+the reader's 1 MiB limit or contain NUL bytes; the appended string remains NUL-free.
+
+```kitten
+"started\n" "events.log" append-file
+"finished\n" "events.log" try-append-file
+{ "logged" say } { "could not append" say } if
+```
+
+Open, write, and close errors are fatal for `append-file`. `try-append-file`
+instead returns `true` only when all three succeed, or `false` without a
+diagnostic on an I/O failure. Both strings are consumed, and any opened handle
+is closed, in either case. Type errors, stack underflow, and unrelated errors
+remain fatal. Appends are not transactional: failure may leave a partial suffix
+or a newly created file. A call is not guaranteed to append a single indivisible
+record when other processes write concurrently, and completion does not promise
+durability across a system crash.
+
+`./kitten examples/append-line.ktn events.log "job finished"` appends the supplied
+message and one LF byte. Repeated runs retain earlier entries. It does not add
+a separator before the message when the existing file lacks a final newline,
+or escape newline bytes already present in the message.
 
 ## Errors and current limits
 

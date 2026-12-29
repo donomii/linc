@@ -1,0 +1,3 @@
+// Append a message followed by LF, creating the file if needed.
+// Run: ./kitten examples/append-line.ktn events.log "job finished"
+1 arg "\n" concat 0 arg append-file
