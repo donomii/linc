@@ -117,6 +117,7 @@ changes them.
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
 | `each` | `array quotation -- ...`; push each element and execute the quotation |
+| `map` | `array quotation -- array`; transform each element with a checked `value -- value` body |
 | `call` | `quotation -- ...`; execute quotation |
 | `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
 | `if` | `boolean then else -- ...`; execute one of two quotations |
@@ -143,7 +144,7 @@ changes them.
 | `try-write-file` | `contents path -- boolean`; write a file and report success |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
-| `.s` | Print the stack from bottom to top without changing it |
+| `.s` | Print the visible stack from bottom to top without changing it |
 
 Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates toward
 zero; remainder has the dividend's sign. Overflow and division by zero are
@@ -196,6 +197,31 @@ execution; earlier output and file writes are not undone. Run
 `./kitten examples/total-bytes.ktn first.txt second.txt` to total file byte lengths
 using an array of paths and an accumulator. It reads the complete files and
 shares the reader's size and NUL-free restrictions; no arguments prints zero.
+
+`map` consumes an array and a quotation and returns a new array of the same
+length, preserving element order. It runs the quotation once per element with
+that element on the stack. Each invocation must leave exactly one result;
+leaving zero or multiple values is a runtime error at the `map` word. Result
+types may differ from input types, and the original array remains unchanged.
+
+```kitten
+2 3 4 3 pack { dup * } map { say } each   // 4, 9, 16
+"cat" "猫" 2 pack { byte-length } map     // array containing 3, 3
+```
+
+During the body, values below the map call are hidden: stack words, `pack`, and
+`.s` can access only the element and values created by that invocation. Trying
+to consume hidden values is a stack underflow; they are available again after
+`map` returns. This boundary also applies through named words and nested
+combinators. Nested maps restore the enclosing stack boundary on return.
+An empty array produces an empty array without executing the quotation.
+
+This is a runtime check of the body's value count, not static type inference.
+The body may perform I/O; errors do not roll back prior side effects. Each
+element consumes an execution step, and stack, call-depth, and arena limits still
+apply. `./kitten examples/sum-squares.ktn "2,-3,4"` prints `29` by parsing and
+squaring fields with `map`, then accumulating with `each`. Invalid integers and
+arithmetic overflow remain errors.
 
 `while` consumes two quotations. It runs the condition, consumes its top boolean,
 and runs the body if that boolean is `true`; then it checks again. A `false`
@@ -384,7 +410,7 @@ Unprinted stack values are discarded at exit.
 
 The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions at
 256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
-Every executed token, every `times` or `each` iteration, and every `while`
+Every executed token, every `times`, `each`, or `map` iteration, and every `while`
 condition check (including the final false check) consumes a step, even for empty
 quotations.
 These are explicit prototype limits, not a sandbox for hostile code.

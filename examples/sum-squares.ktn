@@ -1,0 +1,4 @@
+// Sum the squares of comma-separated decimal integers.
+// Run: ./kitten examples/sum-squares.ktn "2,-3,4"
+0 arg "," split { parse-int dup * } map
+0 swap { + } each say

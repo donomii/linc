@@ -113,6 +113,50 @@ class LanguageTests(unittest.TestCase):
         self.assertIn('division by zero', result.stderr)
         self.assertEqual(result.stdout, '10\n')
 
+    def test_map(self):
+        self.ok('99 1 2 2 pack { 10 * } map { say } each say', '10\n20\n99\n')
+        self.ok('0 pack { unknown } map array-length say', '0\n')
+        self.ok('1 true "cat" 3 pack {} map { say } each', '1\ntrue\ncat\n')
+        self.ok('1 2 2 pack dup { 1 + } map { say } each { say } each', '2\n3\n1\n2\n')
+        self.ok('1 2 2 pack 3 1 pack 2 pack { { 1 + } map } map '
+                '{ { say } each } each', '2\n3\n4\n')
+        self.ok('1 2 2 pack 1 pack { 0 swap { + } each } map { say } each', '3\n')
+        self.ok('define twice { 2 * } 3 1 pack { twice } map 0 array-at say', '6\n')
+        self.ok('99 1 1 pack { .s } map drop say', '1\n99\n')
+        self.ok('4095 { 1 } times 4095 pack { 2 * } map 4094 array-at say', '2\n')
+
+    def test_map_errors_and_limits(self):
+        for source, message in [
+            ('map', 'stack underflow'), ('{} map', 'stack underflow'),
+            ('1 {} map', 'expected array'), ('0 pack 1 map', 'expected quotation'),
+            ('1 1 pack { drop }\nmap', '<stdin>:2:1: error: map quotation must leave exactly one value'),
+            ('1 1 pack { dup } map', 'map quotation must leave exactly one value'),
+            ('1 1 pack {\nmissing\n} map', '<stdin>:2:1: error: unknown word'),
+            ('4095 { 1 } times 4095 pack 250 { {} map } times', 'execution step limit'),
+            ('define forever { 1 1 pack { drop forever } map } forever', 'call depth limit'),
+            ('define map {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        # Earlier values must be inaccessible even if a body could restore its count.
+        for body in ['+', 'swap', 'over', 'rot', 'drop drop 1', '{ + } call']:
+            with self.subTest(body=body):
+                self.bad(f'99 1 1 pack {{ {body} }} map', 'stack underflow')
+        self.bad('99 1 1 pack { 2 pack } map', 'pack count exceeds available stack values')
+
+    def test_sum_squares_example(self):
+        example = str(ROOT / 'examples' / 'sum-squares.ktn')
+        for values in [[2, -3, 4], [0], [-9, 10], [3037000499]]:
+            result = run(args=[example, ','.join(map(str, values))])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{sum(value * value for value in values)}\n')
+            self.assertEqual(result.stderr, '')
+        for text, message in [('1,invalid', 'invalid integer string'),
+                              ('3037000500', 'integer overflow')]:
+            result = run(args=[example, text])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+
     def test_total_bytes_example(self):
         example = str(ROOT / 'examples' / 'total-bytes.ktn')
         with tempfile.TemporaryDirectory() as directory:

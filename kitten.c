@@ -52,7 +52,7 @@ typedef struct {
 static Memory *memory;
 static size_t memory_bytes;
 static Value stack[STACK_LIMIT];
-static size_t stack_size, word_count, steps;
+static size_t stack_size, stack_floor, word_count, steps;
 static Word words[WORD_LIMIT];
 static int program_argc;
 static char **program_argv;
@@ -139,7 +139,7 @@ static bool parse_integer(const char *text, int64_t *result) {
     return true;
 }
 static const char *const builtin_names[] = {
-    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each",
+    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
     "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
@@ -255,7 +255,8 @@ static void push(Value value) {
     stack[stack_size++] = value;
 }
 static void need(size_t count) {
-    if (stack_size < count) fail("stack underflow: need %zu values, have %zu", count, stack_size);
+    size_t available = stack_size - stack_floor;
+    if (available < count) fail("stack underflow: need %zu values, have %zu", count, available);
 }
 static Value pop_type(Type type) {
     static const char *const names[] = {"integer", "boolean", "string", "quotation", "array"};
@@ -330,7 +331,8 @@ static void run_word(const char *name, unsigned depth) {
     } else if (!strcmp(name, "pack")) {
         int64_t count = pop_type(INTEGER).as.integer;
         if (count < 0) fail("pack requires a nonnegative count");
-        if ((uint64_t)count > stack_size) fail("pack count exceeds available stack values");
+        if ((uint64_t)count > stack_size - stack_floor)
+            fail("pack count exceeds available stack values");
         size_t length = (size_t)count; /* Bounded by STACK_LIMIT before allocation. */
         Array *array = allocate(sizeof(*array) + length * sizeof(Value));
         array->length = length;
@@ -345,6 +347,25 @@ static void run_word(const char *name, unsigned depth) {
         Array *array = pop_type(ARRAY).as.array;
         if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
         push(array->items[(size_t)index]);
+    } else if (!strcmp(name, "map")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        Array *array = pop_type(ARRAY).as.array;
+        Array *result = allocate(sizeof(*result) + array->length * sizeof(Value));
+        result->length = array->length;
+        size_t saved_floor = stack_floor, base = stack_size;
+        size_t line = error_line, column = error_column;
+        stack_floor = base; /* The body can use only its element and temporary values. */
+        for (size_t i = 0; i < array->length; ++i) {
+            error_line = line; error_column = column;
+            tick();
+            push(array->items[i]);
+            execute(body, depth + 1);
+            error_line = line; error_column = column;
+            if (stack_size != base + 1) fail("map quotation must leave exactly one value");
+            result->items[i] = stack[--stack_size];
+        }
+        stack_floor = saved_floor;
+        push((Value){.type = ARRAY, .as.array = result});
     } else if (!strcmp(name, "each")) {
         Node *body = pop_type(QUOTATION).as.quotation;
         Array *array = pop_type(ARRAY).as.array;
@@ -544,8 +565,8 @@ static void run_word(const char *name, unsigned depth) {
         display(stack[--stack_size]);
         if (*name == 's') putchar('\n');
     } else if (!strcmp(name, ".s")) {
-        for (size_t i = 0; i < stack_size; ++i) {
-            if (i) putchar(' ');
+        for (size_t i = stack_floor; i < stack_size; ++i) {
+            if (i != stack_floor) putchar(' ');
             display(stack[i]);
         }
         putchar('\n');
