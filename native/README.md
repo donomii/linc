@@ -85,6 +85,7 @@ there are no special exemptions for the compiler.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
+- `string-bytes bytes-string` (NUL-free byte-array conversion).
 - `pack array-length array-at array-slice array-concat split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
@@ -110,6 +111,16 @@ including `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit oct
 so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Literal strings live in static storage in the native
 executable and need no allocation or interpreter at runtime.
+
+`string-bytes` and `bytes-string` follow the interpreters' conversion rules.
+Strings become integer arrays of at most 4,095 elements; integer arrays become
+strings only when every element is in 1–255. Zero/NUL, other value types, and
+out-of-range integers are rejected. Raw bytes, empty inputs, input immutability,
+and existing stack boundaries are preserved. Each result uses retained arena
+storage, including empty results, and each conversion consumes one step.
+The normal array and allocation limits apply; longer strings can be sliced
+before conversion. `examples/ascii-upper.ktn` demonstrates byte-wise mapping
+and compiles through every bootstrap stage.
 
 Quotations compile to static C functions, with typed function pointers as runtime
 values. Nested functions are emitted before their parents; the generated program

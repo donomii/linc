@@ -162,6 +162,8 @@ changes them.
 | `format-int` | `integer -- string`; format a signed decimal integer |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
+| `string-bytes` | `string -- array`; copy bytes into an array of integers (up to 4,095) |
+| `bytes-string` | `array -- string`; copy integer bytes in 1–255 into a NUL-free string |
 | `byte-find-any` | `string byte-set start -- index`; find a byte in the set, or `-1` |
 | `byte-skip-any` | `string byte-set start -- index`; skip a run of bytes in the set |
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
@@ -400,6 +402,36 @@ do not decode or validate UTF-8: each byte is returned as an unsigned integer.
 `./kitten examples/bytes.ktn Cat` demonstrates iterating over an argument's bytes.
 The current NUL-terminated representation scans the string to determine its
 length for either operation; repeated indexing is not yet optimized.
+
+`string-bytes` copies a string into an immutable array of unsigned byte values,
+in order. An empty string becomes an empty array. It rejects strings longer
+than 4,095 bytes, following the existing array-size limit even though strings
+can otherwise be larger. Use `byte-slice` to process larger inputs in chunks.
+
+`bytes-string` copies an array of integers into a new immutable string. Each
+element must be in 1–255: zero is rejected because strings cannot contain NUL,
+and out-of-range values are errors rather than being truncated. Non-integer
+elements, including booleans, strings, nested arrays, and quotations, are errors.
+Validation visits elements from left to right; quotations are never executed.
+An empty array becomes an empty string. These words neither decode nor validate
+UTF-8, so non-UTF-8 bytes survive a round trip unchanged.
+
+```kitten
+"Az" string-bytes { say } each          // 65, then 122
+72 105 33 3 pack bytes-string say      // Hi!
+"cat" string-bytes { 1 + } map bytes-string say   // dbu
+```
+
+Conversions consume one operand and leave one result without using the data
+stack as temporary storage. Other references to the input remain unchanged.
+Each conversion consumes one execution step and allocates retained arena
+storage, including for empty results; dropping it does not reclaim that storage.
+The usual memory and stack limits apply. Neither conversion catches errors.
+
+`./kitten examples/ascii-upper.ktn "Hello, Linc!"` prints `HELLO, LINC!` without
+an added newline. It uses `map` over byte values, changes only ASCII `a`–`z`,
+and preserves every other byte. This is not Unicode case folding. The example
+accepts up to 4,095 bytes and works in Rust and native builds too.
 
 `byte-find-any` searches forward from `start` for the first byte present anywhere
 in the supplied byte-set string. It returns that byte's absolute zero-based
@@ -795,6 +827,11 @@ was also consulted. The line reader uses the public
 read bounded byte lines while retaining buffered stdin data. Rust is distributed under [MIT](https://github.com/rust-lang/rust/blob/main/LICENSE-MIT)
 or [Apache-2.0](https://github.com/rust-lang/rust/blob/main/LICENSE-APACHE).
 No external implementation code is copied or vendored.
+
+The byte-array conversions are original additions based on this repository's
+[public string and collection implementation](https://github.com/donomii/linc/blob/main/kitten.c),
+under [MIT](https://github.com/donomii/linc/blob/main/LICENSE). No new external
+reference was used for their design or implementation.
 
 Networking also uses the public Rust
 [`TcpStream` documentation](https://doc.rust-lang.org/std/net/struct.TcpStream.html)

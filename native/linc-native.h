@@ -337,6 +337,27 @@ static inline void n_array_slice(void) {
     memcpy(result->items, array->items + (size_t)start, result->length * sizeof(NValue));
     n_push((NValue){.type = N_ARRAY, .as.array = result});
 }
+static inline void n_string_bytes(void) {
+    const unsigned char *text = (const unsigned char *)n_pop(N_STRING).as.string;
+    size_t length = strlen((const char *)text);
+    if (length > N_ARRAY_LIMIT) n_fail("string-bytes exceeds 4095 element limit");
+    NArray *array = n_new_array(length);
+    for (size_t i = 0; i < length; ++i)
+        array->items[i] = (NValue){.type = N_INTEGER, .as.integer = text[i]};
+    n_push((NValue){.type = N_ARRAY, .as.array = array});
+}
+static inline void n_bytes_string(void) {
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    for (size_t i = 0; i < array->length; ++i) {
+        if (array->items[i].type != N_INTEGER) n_fail("bytes-string requires integer elements");
+        int64_t byte = array->items[i].as.integer;
+        if (byte < 1 || byte > 255) n_fail("bytes-string byte must be in 1..255");
+    }
+    unsigned char *text = n_allocate(array->length + 1);
+    for (size_t i = 0; i < array->length; ++i)
+        text[i] = (unsigned char)array->items[i].as.integer;
+    n_push_s((char *)text);
+}
 static inline void n_array_concat(void) {
     const NArray *right = n_pop(N_ARRAY).as.array;
     const NArray *left = n_pop(N_ARRAY).as.array;

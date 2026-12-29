@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
+                              generated_cases as byte_array_generated)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
@@ -30,6 +32,12 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_byte_array_conversions(self):
+        for source, _ in [*byte_array_valid(), *byte_array_generated(), *byte_array_errors()]:
+            self.same(source)
+        # Allocation accounting differs, so resource failures are checked by the
+        # shared oracle rather than comparing implementation-specific locations.
 
     def test_tcp_requests(self):
         for case in tcp_cases():

@@ -9,6 +9,8 @@ import sys
 import tempfile
 import unittest
 
+from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
+                              generated_cases as byte_array_generated, memory_cases as byte_array_memory)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
@@ -113,6 +115,22 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_byte_array_conversions(self):
+        for source, expected in [*byte_array_valid(), *byte_array_generated(12)]:
+            with self.subTest(source=source):
+                self.check_program(source, expected_stdout=expected)
+        for source, diagnostic in byte_array_errors():
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+        for source in byte_array_memory():
+            self.check_program(source, status=1, diagnostic='memory limit exceeded')
+        self.check_program((ROOT / 'examples' / 'ascii-upper.ktn').read_bytes(),
+                           args=[b'Hello, z!\n\xff\xc3\xa9'], expected_stdout=b'HELLO, Z!\n\xff\xc3\xa9')
+        # A rejected conversion must not reach the following file write.
+        self.check_program('"before" "out" write-file 65 0 2 pack bytes-string "out" write-file',
+                           status=1, diagnostic='bytes-string byte must be in 1..255',
+                           expected_files={'out': b'before'})
 
     def test_tcp_requests(self):
         for case in tcp_cases():
@@ -359,7 +377,7 @@ class NativeTests(unittest.TestCase):
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
                      'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
-                     'tcp-request', 'try-tcp-request', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
+                     'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
             source, output = Path(directory) / 'input.ktn', Path(directory) / 'output.c'

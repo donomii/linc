@@ -144,7 +144,11 @@ define compile-word-11 {
 define compile-word-12 {
     dup "array-concat" = { drop "n_array_concat();" } {
     dup "array-length" = { drop "n_array_length();" } {
+    dup "string-bytes" = { drop "n_string_bytes();" } {
+    dup "bytes-string" = { drop "n_bytes_string();" } {
     drop false
+    } if
+    } if
     } if
     } if
 }

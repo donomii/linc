@@ -19,7 +19,7 @@ const STEP_LIMIT: usize = 1_000_000;
 const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter fold \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
-    concat split join read-line read-file try-read-file write-file try-write-file \
+    concat split join string-bytes bytes-string read-line read-file try-read-file write-file try-write-file \
     append-file try-append-file tcp-request try-tcp-request fail say print .s";
 
 type Bytes = Rc<[u8]>;
@@ -595,6 +595,34 @@ impl Runtime {
                 }
                 let mut bytes = left.to_vec();
                 bytes.extend_from_slice(&right);
+                let text = self.string(&bytes)?;
+                self.push(Value::String(text))?;
+            }
+            b"string-bytes" => {
+                let text = self.text()?;
+                if text.len() > ARRAY_LIMIT {
+                    return self.fail("string-bytes exceeds 4095 element limit");
+                }
+                self.charge_array(text.len())?;
+                let array = self.array(
+                    text.iter()
+                        .map(|&byte| Value::Integer(byte as i64))
+                        .collect(),
+                );
+                self.push(Value::Array(array))?;
+            }
+            b"bytes-string" => {
+                let array = self.collection()?;
+                let mut bytes = Vec::with_capacity(array.len());
+                for value in array.iter() {
+                    let Value::Integer(byte) = value else {
+                        return self.fail("bytes-string requires integer elements");
+                    };
+                    if !(1..=255).contains(byte) {
+                        return self.fail("bytes-string byte must be in 1..255");
+                    }
+                    bytes.push(*byte as u8);
+                }
                 let text = self.string(&bytes)?;
                 self.push(Value::String(text))?;
             }

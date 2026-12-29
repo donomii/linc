@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
+                              generated_cases as byte_array_generated, memory_cases as byte_array_memory)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
@@ -34,6 +36,25 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_byte_array_conversions(self):
+        for source, expected in [*byte_array_valid(), *byte_array_generated()]:
+            with self.subTest(source=source):
+                result = subprocess.run([BINARY], input=source.encode() if isinstance(source, str) else source,
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                self.assertEqual(result.stderr, b'')
+        for source, diagnostic in byte_array_errors():
+            with self.subTest(source=source):
+                self.bad(source, diagnostic)
+        for source in byte_array_memory():
+            self.bad(source, 'memory limit exceeded')
+        for word in ['string-bytes', 'bytes-string']:
+            self.bad(f'define {word} {{}}', 'invalid or reserved definition name')
+        result = subprocess.run([BINARY, str(ROOT / 'examples' / 'ascii-upper.ktn'), b'Hello, z!\n\xff\xc3\xa9'],
+                                capture_output=True, timeout=10)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, b'HELLO, Z!\n\xff\xc3\xa9', b''))
 
     def test_tcp_requests(self):
         for case in tcp_cases():

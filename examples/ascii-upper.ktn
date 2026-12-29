@@ -1,0 +1,8 @@
+// Usage: ./kitten examples/ascii-upper.ktn "Hello, Linc!"
+// Convert ASCII a-z only; preserve every other byte. At most 4095 input bytes.
+define ascii-upper {
+    string-bytes
+    { dup 97 >= over 122 <= and { 32 - } { } if } map
+    bytes-string
+}
+0 arg ascii-upper print

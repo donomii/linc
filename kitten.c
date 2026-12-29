@@ -235,7 +235,7 @@ static const char *const builtin_names[] = {
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
     "tcp-request", "try-tcp-request", "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
-    "pack", "array-length", "array-at", "array-slice", "array-concat", "fail", NULL
+    "pack", "array-length", "array-at", "array-slice", "array-concat", "string-bytes", "bytes-string", "fail", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -692,6 +692,26 @@ static void run_word(const char *name, unsigned depth) {
         memcpy(text, left, left_length);
         memcpy(text + left_length, right, right_length);
         push((Value){.type = STRING, .as.string = text});
+    } else if (!strcmp(name, "string-bytes")) {
+        const unsigned char *text = (const unsigned char *)pop_type(STRING).as.string;
+        size_t length = strlen((const char *)text);
+        if (length > ARRAY_LIMIT) fail("string-bytes exceeds 4095 element limit");
+        Array *array = allocate(sizeof(*array) + length * sizeof(Value));
+        array->length = length;
+        for (size_t i = 0; i < length; ++i)
+            array->items[i] = (Value){.type = INTEGER, .as.integer = text[i]};
+        push((Value){.type = ARRAY, .as.array = array});
+    } else if (!strcmp(name, "bytes-string")) {
+        const Array *array = pop_type(ARRAY).as.array;
+        for (size_t i = 0; i < array->length; ++i) {
+            if (array->items[i].type != INTEGER) fail("bytes-string requires integer elements");
+            int64_t byte = array->items[i].as.integer;
+            if (byte < 1 || byte > 255) fail("bytes-string byte must be in 1..255");
+        }
+        unsigned char *text = allocate(array->length + 1);
+        for (size_t i = 0; i < array->length; ++i)
+            text[i] = (unsigned char)array->items[i].as.integer;
+        push((Value){.type = STRING, .as.string = (char *)text});
     } else if (!strcmp(name, "byte-length")) {
         size_t length = strlen(pop_type(STRING).as.string);
         if (length > INT64_MAX) fail("string length out of range");
