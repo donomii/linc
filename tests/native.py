@@ -220,6 +220,36 @@ class NativeTests(unittest.TestCase):
         self.check_program('"before"say "error %s // literal"fail',
                            status=1, diagnostic='error %s // literal')
 
+    def test_chunked_string_literals(self):
+        # Exercise both sides of the encoder's 256-byte chunk boundary and C's
+        # 4095-byte minimum string-literal limit. Long data formerly exhausted
+        # the compiler arena by retaining every growing escaped prefix.
+        alphabet = bytes(range(1, 256)) + b'??/??=";exit(7);//'
+        for size in (255, 256, 257, 511, 512, 513, 4095, 4096, 8192):
+            data = (alphabet * (size // len(alphabet) + 1))[:size]
+            literal = b'"' + data.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+            with self.subTest(size=size):
+                self.check_program(literal + b'dup print byte-length say',
+                                   expected_stdout=data + str(size).encode() + b'\n')
+        # Escapes count as one decoded byte, even when their source spelling
+        # straddles a chunk boundary; decoding must not reinterpret raw slashes.
+        source = b'"' + b'x' * 255 + b'\\n\\r\\t\\"\\\\' + b'y' * 252 + b'\\n"'
+        data = b'x' * 255 + b'\n\r\t"\\' + b'y' * 252 + b'\n'
+        self.check_program(source + b'print', expected_stdout=data)
+        # Static storage must survive repeated calls and nested quotation scopes.
+        literal = b'"' + b'z' * 4096 + b'"'
+        self.check_program(b'define saved {' + literal + b'} saved dup 2 {saved = say saved} times '
+                           b'{"inner" print}call byte-length say byte-length say',
+                           expected_stdout=b'true\ntrue\ninner4096\n4096\n')
+
+    def test_embed_text_example(self):
+        data = b'Hello, "Linc"!\n\\n is text; // so is this.\n\xff'
+        program = b'"' + data.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'" print\n'
+        self.check_program((ROOT / 'examples' / 'embed-text.ktn').read_bytes(),
+                           args=['input.txt', 'output.ktn'], files={'input.txt': data},
+                           expected_files={'input.txt': data, 'output.ktn': program})
+        self.check_program(program, expected_stdout=data)
+
     def test_native_quotations_and_control_flow(self):
         self.check_program('{} dup .s say 1 = say '
                            '{6 7 *}1 pack 0 array-at call say '
@@ -649,6 +679,9 @@ class NativeTests(unittest.TestCase):
                 (b'"bad\\q"', b'unknown string escape'),
                 (b'"bad\\0"', b'unknown string escape'),
                 (b'"bad\\x41"', b'unknown string escape'),
+                (b'"' + b'x' * 256, b'unterminated string'),
+                (b'"' + b'x' * 8192 + b'\\', b'unterminated string'),
+                (b'"' + b'x' * 8192 + b'\\q"', b'unknown string escape'),
                 (b'42 say {', b"expected '}' before end of input"),
                 (b'42 say }', b"unexpected '}'"),
                 (b'{' * 257 + b'}' * 257, b'quotation nesting limit exceeded'),

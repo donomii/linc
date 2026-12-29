@@ -1,0 +1,8 @@
+// Usage: ./kitten examples/embed-text.ktn input.txt output.ktn
+// Write a Linc program that prints the input bytes without adding a newline.
+// Reads the complete input first. NUL-free strings and normal resource limits apply.
+0 arg read-file
+"\\" split "\\\\" join
+"\"" split "\\\"" join
+"\"" swap concat "\" print\n" concat
+1 arg write-file

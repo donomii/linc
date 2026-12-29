@@ -276,25 +276,43 @@ define read-string-byte {
     } { peek-byte } if
     { 1 + } dip
 }
-// Encode every byte with exactly three octal digits. This avoids variable-width
-// escapes, trigraphs, and assumptions about the C compiler's source encoding.
+// Encode every byte as an octal integer initializer, including its comma.
+// Static byte arrays avoid C's minimum supported string-literal length limit.
 define c-byte {
-    dup 64 / format-int "\\" swap concat swap 64 %
-    dup 8 / format-int rot swap concat swap 8 % format-int concat
+    48 swap dup 64 / 48 + swap 64 %
+    dup 8 / 48 + swap 8 % 48 + 44 5 pack bytes-string
+}
+// source index -- source next-index encoded-chunk
+// Bound each fragment list to 256 bytes, leaving room for compiler temporaries.
+// Joining chunks avoids retaining every growing prefix of a large literal.
+define read-string-chunk {
+    false 0
+    {
+        dup 256 < {
+            { {
+                at-end { "unterminated string" fail } { } if
+                peek-byte 34 !=
+            } dip } dip rot
+        } { false } if
+    } {
+        { { read-string-byte c-byte } dip swap 2 pack } dip 1 +
+    } while
+    drop list-text "\n" concat
 }
 // source index -- source next-index generated-instruction
 define read-string-tail {
-    ""
+    false
     {
         {
             at-end { "unterminated string" fail } { } if
             peek-byte 34 !=
         } dip swap
     } {
-        { read-string-byte } dip swap c-byte concat
+        { read-string-chunk } dip swap 2 pack
     } while
-    { 1 + } dip
-    "n_tick(); n_push_s(\"" swap concat "\");\n" concat
+    list-text { 1 + } dip
+    "n_tick(); { static const unsigned char n_literal[] = {\n" swap concat
+    "0}; n_push_s((const char *)n_literal); }\n" concat
 }
 // Empty literals are common in compiler-generated programs. Avoid entering
 // the byte-encoding loop when the closing quote is immediately available.

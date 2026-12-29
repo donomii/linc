@@ -107,10 +107,26 @@ make native NATIVE_SOURCE=examples/native-greeting.ktn
 Strings can also come from program arguments. Words outside the vocabulary and
 program definitions are unsupported. Unresolved calls fail compilation before
 the output file is opened. Integer constants are range checked and canonicalized,
-including `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
-so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
-alter generated C syntax. Literal strings live in static storage in the native
-executable and need no allocation or interpreter at runtime.
+including `INT64_MIN`. Each nonempty literal becomes a block-scoped static
+`unsigned char` array with octal integer initializers and a final zero byte.
+Quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
+alter generated C syntax. Empty literals use an empty C string. Both forms live
+in static storage and need no allocation or interpreter at runtime. The byte
+arrays also avoid C's 4,095-byte minimum supported string-literal length limit;
+strict warning-as-error builds cover literals up to 8 KiB in the regression suite.
+
+To embed a text asset in a standalone executable:
+
+```sh
+./kitten examples/embed-text.ktn message.txt build/message.ktn
+make native NATIVE_SOURCE=build/message.ktn NATIVE_OUTPUT=build/message
+./build/message
+```
+
+The example writes a Linc program that prints the input exactly, escaping quotes
+and backslashes while preserving other non-NUL bytes. It reads before opening
+the output. The source generator uses the normal string, split-field, and memory
+limits; subsequent native compilation also uses the normal compiler budgets.
 
 `string-bytes` and `bytes-string` follow the interpreters' conversion rules.
 Strings become integer arrays of at most 4,095 elements; integer arrays become
@@ -322,10 +338,16 @@ Definition-name membership currently uses bounded, newline-delimited strings;
 reference checking and name encoding also consume the host budget. Empty string
 literals bypass the byte-encoding loop. There are no relaxed resource limits
 just for compiling the compiler.
-Encoding an individual string still repeatedly concatenates its escaped bytes,
-so large literals can exhaust the host's allocation or execution budget before
-the text limit. Output writes are non-atomic. Compilation diagnostics currently
-point into the compiler source, rather than the input source being compiled.
+String encoding joins bounded lists of 256 decoded bytes, then joins the
+resulting chunks. Each byte initializer is built with `bytes-string`; the compiler
+no longer retains every growing prefix of a literal. Chunk boundaries preserve
+escapes and raw bytes, and generated initializer lines remain bounded. An 8 KiB
+literal that previously exhausted the arena now compiles under both interpreters
+and the rebuilt native compiler. Encoding still uses steps and retained storage
+per byte, so larger literals or combinations of literals can exhaust the ordinary
+host budgets before the 1 MiB source limit. There is no promise that every source
+below that limit compiles. Output writes are non-atomic. Compilation diagnostics
+currently point into the compiler source, rather than the input source being compiled.
 
 The native runtime uses the same checked arithmetic, strict types, operand order,
 4,096-value stack, and output behavior for this subset. It counts each
@@ -345,8 +367,8 @@ requires identical generated C. The default `make test` uses `make test-bootstra
 to add the rebuilt native compiler to these same checks. It compiles that output with warnings treated
 as errors, then compares native exit status, output, and error categories with
 the interpreters. It also checks generated arithmetic, every non-NUL literal
-byte, escapes, comment boundaries, malformed input, and that rejected input
-leaves existing output unchanged. String-operation checks include bounds and
+byte, 256-byte encoding boundaries, 8 KiB literals, escapes, comment boundaries,
+malformed input, and that rejected input leaves existing output unchanged. String-operation checks include bounds and
 type errors, full-range integer formatting, the 1 MiB size boundary, retained
 values, and arena exhaustion. Collection checks include mixed/nested arrays,
 unsupported equality, empty fields, byte delimiters, and element/size limits.
@@ -368,8 +390,8 @@ and builds the generated native programs with AddressSanitizer and
 UndefinedBehaviorSanitizer.
 
 Remaining work includes improving compiler resource headroom, input-source
-locations in diagnostics, and large-literal encoding. The current compiler can
-rebuild itself but is still a bounded prototype: it is not a full upstream
+locations in diagnostics, and reducing the per-byte cost of large literals.
+The current compiler can rebuild itself but is still a bounded prototype: it is not a full upstream
 Kitten implementation, and it has no static stack-effect inference, modules,
 explicit file streams, or general socket streams. New language features must preserve the repeatable
 bootstrap and the independent interpreter comparisons.
