@@ -138,7 +138,7 @@ static bool parse_integer(const char *text, int64_t *result) {
     return true;
 }
 static const char *const builtin_names[] = {
-    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while",
+    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
     "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file",
@@ -344,6 +344,16 @@ static void run_word(const char *name, unsigned depth) {
         Array *array = pop_type(ARRAY).as.array;
         if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
         push(array->items[(size_t)index]);
+    } else if (!strcmp(name, "each")) {
+        Node *body = pop_type(QUOTATION).as.quotation;
+        Array *array = pop_type(ARRAY).as.array;
+        size_t line = error_line, column = error_column;
+        for (size_t i = 0; i < array->length; ++i) {
+            error_line = line; error_column = column;
+            tick(); /* Each element consumes a step even with an empty body. */
+            push(array->items[i]);
+            execute(body, depth + 1);
+        }
     } else if (!strcmp(name, "call")) {
         execute(pop_type(QUOTATION).as.quotation, depth + 1);
     } else if (!strcmp(name, "dip")) {

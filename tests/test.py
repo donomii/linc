@@ -85,6 +85,47 @@ class LanguageTests(unittest.TestCase):
             self.bad(f'define {word} {{}}', 'invalid or reserved')
         self.bad('0 pack 0\narray-at', '<stdin>:2:1: error: array index out of range')
 
+    def test_each(self):
+        self.ok('"kept" 0 pack { unknown } each say', 'kept\n')
+        self.ok('10 "cat" true 3 pack { say } each', '10\ncat\ntrue\n')
+        self.ok('1 2 3 3 pack {} each .s', '1 2 3\n')
+        self.ok('0 10 20 30 3 pack { + } each say', '60\n')
+        self.ok('1 2 2 pack dup { drop } each 1 array-at say', '2\n')
+        self.ok('1 2 2 pack 3 1 pack 2 pack { { say } each } each', '1\n2\n3\n')
+        self.ok('{ 6 } { 7 * } 2 pack { call } each say', '42\n')
+        self.ok('4095 { 1 } times 4095 pack 0 swap { + } each say', '4095\n')
+
+    def test_each_errors_and_limits(self):
+        for source, message in [
+            ('each', 'stack underflow'), ('{} each', 'stack underflow'),
+            ('1 {} each', 'expected array'), ('0 pack 1 each', 'expected quotation'),
+            ('1 1 pack { drop drop } each', 'stack underflow'),
+            ('1 1 pack {\nmissing\n} each', '<stdin>:2:1: error: unknown word'),
+            ('4095 { 1 } times 4095 pack { dup }\neach', '<stdin>:2:1: error: stack overflow'),
+            ('4095 { 1 } times 4095 pack 200 { dup { drop } each } times', 'execution step limit'),
+            ('define forever { 1 1 pack { drop forever } each } forever', 'call depth limit'),
+            ('define each {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        result = run('10 0 20 3 pack { 100 swap / say } each')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('division by zero', result.stderr)
+        self.assertEqual(result.stdout, '10\n')
+
+    def test_total_bytes_example(self):
+        example = str(ROOT / 'examples' / 'total-bytes.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            paths = [Path(directory) / f'{index}.txt' for index in range(3)]
+            contents = [b'', b'hello\r\n', '猫'.encode('utf-8')]
+            for path, content in zip(paths, contents):
+                path.write_bytes(content)
+            for indexes in [[], [0], [0, 1, 2], [2, 1, 2]]:
+                result = run(args=[example, *(str(paths[i]) for i in indexes)])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, f'{sum(len(contents[i]) for i in indexes)}\n')
+                self.assertEqual(result.stderr, '')
+
     def test_reverse_args_example(self):
         example = str(ROOT / 'examples' / 'reverse-args.ktn')
         for arguments in [[], ['one'], ['one', 'two', 'three'], ['', 'two words', '猫', '--help']]:

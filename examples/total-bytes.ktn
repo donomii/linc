@@ -1,0 +1,5 @@
+// Total the byte lengths of NUL-free files supplied as arguments.
+// Run: ./kitten examples/total-bytes.ktn first.txt second.txt
+0 arg-count { dup arg swap 1 + } times drop
+arg-count pack
+0 swap { read-file byte-length + } each say

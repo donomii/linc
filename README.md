@@ -116,6 +116,7 @@ changes them.
 | `pack` | `v0 ... vN-1 N -- array`; collect the top N values in stack order |
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
+| `each` | `array quotation -- ...`; push each element and execute the quotation |
 | `call` | `quotation -- ...`; execute quotation |
 | `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
 | `if` | `boolean then else -- ...`; execute one of two quotations |
@@ -173,6 +174,26 @@ structural equality, and recursive display remain future work.
 
 `./kitten examples/reverse-args.ktn one two three` collects the arguments in an
 array and prints `three`, `two`, and `one` on separate lines.
+
+`each` consumes an array and a quotation, then visits elements from index zero
+upward. For each element it pushes the value onto the current stack and executes
+the quotation. An empty array does not execute the quotation. The body may use
+values below the element, such as an accumulator, and may leave any number of
+results; its stack effect is not yet checked. An empty body leaves all elements
+on the stack in order. Iteration leaves the array's contents unchanged; use `dup`
+before supplying the quotation to retain the array itself.
+
+```kitten
+10 20 30 3 pack { say } each          // prints 10, 20, 30
+0 10 20 30 3 pack { + } each say     // 60
+```
+
+Nested `each` calls work, and successive iterations do not accumulate call
+depth. Stack, call-depth, and step limits still apply. An error in the body stops
+execution; earlier output and file writes are not undone. Run
+`./kitten examples/total-bytes.ktn first.txt second.txt` to total file byte lengths
+using an array of paths and an accumulator. It reads the complete files and
+shares the reader's size and NUL-free restrictions; no arguments prints zero.
 
 `while` consumes two quotations. It runs the condition, consumes its top boolean,
 and runs the body if that boolean is `true`; then it checks again. A `false`
@@ -322,8 +343,9 @@ Unprinted stack values are discarded at exit.
 
 The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions at
 256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
-Every executed token, every `times` iteration, and every `while` condition check
-(including the final false check) consumes a step, even for empty quotations.
+Every executed token, every `times` or `each` iteration, and every `while`
+condition check (including the final false check) consumes a step, even for empty
+quotations.
 These are explicit prototype limits, not a sandbox for hostile code.
 All parsed objects and constructed strings live for the program's duration and
 are freed at exit; there is no garbage collector yet. Dropping a string does not
