@@ -85,7 +85,7 @@ there are no special exemptions for the compiler.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
-- `pack array-length array-at split join`.
+- `pack array-length array-at array-slice array-concat split join`.
 - `read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
@@ -164,6 +164,15 @@ make native NATIVE_SOURCE=examples/factorial.ktn NATIVE_OUTPUT=build/factorial
 make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
 ./build/report first.txt second.txt
 ```
+
+`array-slice` copies a checked range of element slots; `array-concat` combines
+two arrays left-to-right, rejecting results above 4,095 elements. Both preserve
+input arrays and share immutable nested values. Empty results still allocate
+arena storage, and repeated copies count against the same memory budget as
+`pack`. Shared conformance vectors check bounds and type failures, ordering,
+input preservation, callable quotation elements, deep nested lifetimes, and
+allocation exhaustion against both interpreters and the rebuilt compiler.
+`examples/select-fields.ktn` demonstrates combining and selecting fields.
 
 `byte-find-any` searches for a member of a byte set, returning its absolute
 index or `-1`; `byte-skip-any` skips consecutive members and returns the first

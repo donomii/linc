@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+from array_cases import valid_cases, error_cases, generated_cases, memory_cases
+
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else './kitten').resolve())
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -29,6 +31,23 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_array_slicing_and_concatenation(self):
+        for source, expected in [*valid_cases(), *generated_cases()]:
+            with self.subTest(source=source):
+                self.ok(source, expected)
+        result = run(args=[str(ROOT / 'examples' / 'select-fields.ktn'),
+                           'red,green', 'blue,gold', '1', '2'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'green,blue\n')
+        self.assertEqual(result.stderr, '')
+
+    def test_array_slice_concat_errors(self):
+        for source, message in error_cases():
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for source in memory_cases():
+            self.bad(source, 'memory limit exceeded')
 
     def test_byte_set_scans(self):
         self.ok('"abc,def" ",;" 0 byte-find-any say '

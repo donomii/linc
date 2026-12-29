@@ -127,15 +127,19 @@ define compile-word-10 {
     } if
 }
 define compile-word-11 {
+    dup "array-slice" = { drop "n_array_slice();" } {
     dup "byte-length" = { drop "n_byte_length();" } {
     dup "append-file" = { drop "n_write_file(false, true);" } {
     drop false
     } if
     } if
+    } if
 }
 define compile-word-12 {
+    dup "array-concat" = { drop "n_array_concat();" } {
     dup "array-length" = { drop "n_array_length();" } {
     drop false
+    } if
     } if
 }
 define compile-word-13 {

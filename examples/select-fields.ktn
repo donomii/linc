@@ -1,0 +1,7 @@
+// Combine two comma-delimited field lists, then print a selected range.
+// ./kitten examples/select-fields.ktn "red,green" "blue,gold" 1 2
+// Prints: green,blue
+// Fields are literal bytes; CSV quoting and escaping are not supported.
+0 arg "," split 1 arg "," split array-concat
+2 arg parse-int 3 arg parse-int array-slice
+"," join say

@@ -144,7 +144,7 @@ static const char *const builtin_names[] = {
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
-    "pack", "array-length", "array-at", "fail", NULL
+    "pack", "array-length", "array-at", "array-slice", "array-concat", "fail", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -348,6 +348,28 @@ static void run_word(const char *name, unsigned depth) {
         Array *array = pop_type(ARRAY).as.array;
         if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
         push(array->items[(size_t)index]);
+    } else if (!strcmp(name, "array-slice")) {
+        int64_t count = pop_type(INTEGER).as.integer;
+        int64_t start = pop_type(INTEGER).as.integer;
+        Array *array = pop_type(ARRAY).as.array;
+        if (start < 0 || count < 0 || (uint64_t)start > array->length ||
+            (uint64_t)count > array->length - (size_t)start)
+            fail("array slice out of range");
+        size_t length = (size_t)count;
+        Array *result = allocate(sizeof(*result) + length * sizeof(Value));
+        result->length = length;
+        memcpy(result->items, array->items + (size_t)start, length * sizeof(Value));
+        push((Value){.type = ARRAY, .as.array = result});
+    } else if (!strcmp(name, "array-concat")) {
+        Array *right = pop_type(ARRAY).as.array;
+        Array *left = pop_type(ARRAY).as.array;
+        if (right->length > ARRAY_LIMIT - left->length) fail("array exceeds 4095 element limit");
+        size_t length = left->length + right->length;
+        Array *result = allocate(sizeof(*result) + length * sizeof(Value));
+        result->length = length;
+        memcpy(result->items, left->items, left->length * sizeof(Value));
+        memcpy(result->items + left->length, right->items, right->length * sizeof(Value));
+        push((Value){.type = ARRAY, .as.array = result});
     } else if (!strcmp(name, "map") || !strcmp(name, "filter")) {
         bool filtering = !strcmp(name, "filter");
         Node *body = pop_type(QUOTATION).as.quotation;

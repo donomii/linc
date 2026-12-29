@@ -235,6 +235,26 @@ static inline NArray *n_new_array(size_t length) {
     array->length = length;
     return array;
 }
+static inline void n_array_slice(void) {
+    int64_t count = n_pop(N_INTEGER).as.integer;
+    int64_t start = n_pop(N_INTEGER).as.integer;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    if (start < 0 || count < 0 || (uint64_t)start > array->length ||
+        (uint64_t)count > array->length - (size_t)start)
+        n_fail("array slice out of range");
+    NArray *result = n_new_array((size_t)count);
+    memcpy(result->items, array->items + (size_t)start, result->length * sizeof(NValue));
+    n_push((NValue){.type = N_ARRAY, .as.array = result});
+}
+static inline void n_array_concat(void) {
+    const NArray *right = n_pop(N_ARRAY).as.array;
+    const NArray *left = n_pop(N_ARRAY).as.array;
+    if (right->length > N_ARRAY_LIMIT - left->length) n_fail("array exceeds 4095 element limit");
+    NArray *result = n_new_array(left->length + right->length);
+    memcpy(result->items, left->items, left->length * sizeof(NValue));
+    memcpy(result->items + left->length, right->items, right->length * sizeof(NValue));
+    n_push((NValue){.type = N_ARRAY, .as.array = result});
+}
 static inline void n_pack(void) {
     int64_t count = n_pop(N_INTEGER).as.integer;
     if (count < 0) n_fail("pack requires a nonnegative count");

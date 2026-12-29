@@ -139,6 +139,8 @@ changes them.
 | `pack` | `v0 ... vN-1 N -- array`; collect the top N values in stack order |
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
+| `array-slice` | `array start count -- array`; copy a range of elements |
+| `array-concat` | `left right -- array`; combine two arrays in that order |
 | `each` | `array quotation -- ...`; push each element and execute the quotation |
 | `map` | `array quotation -- array`; transform each element with a checked `value -- value` body |
 | `filter` | `array quotation -- array`; retain elements with a checked `value -- boolean` predicate |
@@ -227,6 +229,34 @@ nested arrays; duplicating an array shares it. Array storage is charged to the
 128 MiB arena budget and lives until exit. Arrays are limited to 4,095 elements;
 `pack` also requires available stack values and a slot for the count. Mutation,
 structural equality, and recursive display remain future work.
+
+`array-slice` copies `count` elements starting at the zero-based `start` index.
+Both integers must be nonnegative, `start` may equal the array length, and
+`count` must fit entirely within the remaining elements. Invalid ranges are
+errors rather than silently shortened. A zero count produces an empty array,
+including at the end or on an empty input.
+
+`array-concat` creates an array containing all left-hand elements followed by
+all right-hand elements. Empty arrays are supported; a combined length above
+4,095 elements is an error. Both words consume their operands and produce a new
+immutable array, leaving other references to the inputs unchanged. They copy
+value slots and share nested arrays, strings, and quotations without executing
+quotations or flattening nested arrays. Element types and order are preserved.
+
+```kitten
+10 20 30 3 pack 1 2 array-slice { say } each   // 20, then 30
+10 1 pack 20 30 2 pack array-concat { say } each   // 10, 20, 30
+```
+
+These operations use arena storage until exit, including empty results, and each
+consumes one execution step. Repeatedly appending one element copies the growing
+array each time; this is not a mutable or amortized constant-time append. The
+normal stack, array-size, and memory limits apply.
+
+`./kitten examples/select-fields.ktn "red,green" "blue,gold" 1 2` prints
+`green,blue`. It combines two comma-delimited lists and selects a range. Fields
+are raw bytes, with empty fields preserved; CSV quoting is not interpreted.
+The example also runs under Rust and the native compiler.
 
 `./kitten examples/reverse-args.ktn one two three` collects the arguments in an
 array and prints `three`, `two`, and `one` on separate lines.

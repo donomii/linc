@@ -14,7 +14,7 @@ const STACK_LIMIT: usize = 4096;
 const ARRAY_LIMIT: usize = STACK_LIMIT - 1;
 const DEPTH_LIMIT: usize = 256;
 const STEP_LIMIT: usize = 1_000_000;
-const BUILTINS: &str = "dup drop swap over rot pack array-length array-at each map filter \
+const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join read-file try-read-file write-file try-write-file \
@@ -265,6 +265,35 @@ impl Runtime {
                     return self.fail("array index out of range");
                 }
                 self.push(a[i as usize].clone())?;
+            }
+            b"array-slice" => {
+                let count = self.int()?;
+                let start = self.int()?;
+                let array = self.collection()?;
+                if start < 0
+                    || count < 0
+                    || start as u64 > array.len() as u64
+                    || count as u64 > (array.len() - start as usize) as u64
+                {
+                    return self.fail("array slice out of range");
+                }
+                self.charge_array(count as usize)?;
+                let result =
+                    self.array(array[start as usize..start as usize + count as usize].to_vec());
+                self.push(Value::Array(result))?;
+            }
+            b"array-concat" => {
+                let right = self.collection()?;
+                let left = self.collection()?;
+                if right.len() > ARRAY_LIMIT - left.len() {
+                    return self.fail("array exceeds 4095 element limit");
+                }
+                self.charge_array(left.len() + right.len())?;
+                let mut values = Vec::with_capacity(left.len() + right.len());
+                values.extend_from_slice(&left);
+                values.extend_from_slice(&right);
+                let result = self.array(values);
+                self.push(Value::Array(result))?;
             }
             b"map" | b"filter" | b"each" => {
                 let body = self.quote()?;

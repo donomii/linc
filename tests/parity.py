@@ -7,6 +7,8 @@ import sys
 import tempfile
 import unittest
 
+from array_cases import valid_cases, error_cases, generated_cases
+
 BINARIES = [str(Path(p).resolve()) for p in sys.argv[1:3]]
 del sys.argv[1:3]
 if len(BINARIES) != 2:
@@ -25,6 +27,10 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_array_slicing_and_concatenation(self):
+        for source, _ in [*valid_cases(), *generated_cases(), *error_cases()]:
+            self.same(source)
 
     def test_generated_stack_programs(self):
         rng = random.Random(20261229)

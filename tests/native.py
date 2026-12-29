@@ -10,6 +10,8 @@ import sys
 import tempfile
 import unittest
 
+from array_cases import valid_cases, error_cases, generated_cases, memory_cases
+
 ROOT = Path(__file__).resolve().parent.parent
 HOSTS = [str(Path(p).resolve()) for p in sys.argv[1:3]]
 CC = shlex.split(sys.argv[3])
@@ -29,7 +31,7 @@ def compile_source(host, source, output):
 
 class NativeTests(unittest.TestCase):
     def check_program(self, source, args=(), status=0, diagnostic=None,
-                      files=None, expected_files=None, descriptor_limit=None):
+                      files=None, expected_files=None, descriptor_limit=None, expected_stdout=None):
         if isinstance(source, str):
             source = source.encode()
 
@@ -76,6 +78,8 @@ class NativeTests(unittest.TestCase):
             native = subprocess.run([str(executable), *args], cwd=run_dirs[-1], env=env,
                                     capture_output=True, timeout=10, **runtime_options)
             self.assertEqual(native.returncode, status, native.stderr)
+            if expected_stdout is not None:
+                self.assertEqual(native.stdout, expected_stdout.encode())
             for result in interpreted:
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(native.stdout, result.stdout)
@@ -93,6 +97,20 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_array_slicing_and_concatenation(self):
+        for source, expected in [*valid_cases(), *generated_cases(12)]:
+            with self.subTest(source=source):
+                self.check_program(source, expected_stdout=expected)
+        for source, message in error_cases():
+            if source.startswith('define '):
+                continue  # Compiler rejects reserved names before code generation.
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=message)
+        for source in memory_cases():
+            self.check_program(source, status=1, diagnostic='memory limit exceeded')
+        self.check_program((ROOT / 'examples' / 'select-fields.ktn').read_bytes(),
+                           ['red,green', 'blue,gold', '1', '2'], expected_stdout='green,blue\n')
 
     def test_native_vocabulary(self):
         self.check_program('// comment\r\n\t+00042 say -9223372036854775808 say '
@@ -280,7 +298,7 @@ class NativeTests(unittest.TestCase):
             ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'try-append-file',
-                     'byte-find-any', 'byte-skip-any',
+                     'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat',
                      '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
