@@ -1,6 +1,7 @@
 // Linc bootstrap compiler, written in Linc. SPDX-License-Identifier: MIT
 // Usage: kitten[-rs] native/compile.ktn input.ktn output.c
-// This stage emits native C for a quotation-capable subset; it cannot yet compile itself.
+// Native definitions and quotations are supported. Compiling this source still
+// exceeds the host execution budget; this is not yet a self-hosted compiler.
 
 // Group by byte length to keep common-token lookup within the host step budget.
 define compile-word-3 {
@@ -12,7 +13,7 @@ define compile-word-3 {
     dup "say" = { drop "n_print(1);" } {
     dup "dip" = { drop "n_dip();" } {
     dup "map" = { drop "n_transform(false);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -31,7 +32,7 @@ define compile-word-1 {
     dup "<" = { drop "n_compare(0);" } {
     dup ">" = { drop "n_compare(2);" } {
     dup "=" = { drop "n_equal(false);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -51,7 +52,7 @@ define compile-word-4 {
     dup "fail" = { drop "n_fail_word();" } {
     dup "call" = { drop "n_call();" } {
     dup "each" = { drop "n_each();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -69,7 +70,7 @@ define compile-word-2 {
     dup "or" = { drop "n_logic(2);" } {
     dup ".s" = { drop "n_print(2);" } {
     dup "if" = { drop "n_if();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -83,7 +84,7 @@ define compile-word-5 {
     dup "print" = { drop "n_print(0);" } {
     dup "times" = { drop "n_times();" } {
     dup "while" = { drop "n_while();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -93,25 +94,25 @@ define compile-word-5 {
 define compile-word-6 {
     dup "concat" = { drop "n_concat();" } {
     dup "filter" = { drop "n_transform(true);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
 }
 define compile-word-7 {
     dup "byte-at" = { drop "n_byte_at();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
 }
 define compile-word-8 {
     dup "array-at" = { drop "n_array_at();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
 }
 define compile-word-9 {
     dup "arg-count" = { drop "n_arg_count();" } {
     dup "parse-int" = { drop "n_parse_int(false);" } {
     dup "read-file" = { drop "n_read_file(false);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -120,7 +121,7 @@ define compile-word-10 {
     dup "byte-slice" = { drop "n_byte_slice();" } {
     dup "format-int" = { drop "n_format_int();" } {
     dup "write-file" = { drop "n_write_file(false, false);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -128,30 +129,30 @@ define compile-word-10 {
 define compile-word-11 {
     dup "byte-length" = { drop "n_byte_length();" } {
     dup "append-file" = { drop "n_write_file(false, true);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
 }
 define compile-word-12 {
     dup "array-length" = { drop "n_array_length();" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
 }
 define compile-word-13 {
     dup "try-parse-int" = { drop "n_parse_int(true);" } {
     dup "try-read-file" = { drop "n_read_file(true);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
 }
 define compile-word-14 {
     dup "try-write-file" = { drop "n_write_file(true, false);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
 }
 define compile-word-15 {
     dup "try-append-file" = { drop "n_write_file(true, true);" } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
 }
 define compile-word {
@@ -170,7 +171,7 @@ define compile-word {
     dup byte-length 13 = { compile-word-13 } {
     dup byte-length 14 = { compile-word-14 } {
     dup byte-length 15 = { compile-word-15 } {
-    "unsupported native token: " swap concat fail
+    drop false
     } if
     } if
     } if
@@ -189,15 +190,17 @@ define compile-word {
 }
 
 define compile-token {
-    dup try-parse-int
-    {
+    dup try-parse-int {
         swap drop
         dup -9223372036854775808 =
         { drop "n_push_i(INT64_MIN);" }
         { format-int "n_push_i(INT64_C(" swap concat "));" concat } if
-    }
-    { drop compile-word } if
-    "n_tick(); " swap concat "\n" concat
+        true
+    } {
+        drop dup compile-word dup false =
+        { drop false } { { drop } dip true } if
+    } if
+    dup { { "n_tick(); " swap concat "\n" concat } dip } { } if
 }
 
 // Lexer cursors are (source byte-index). These helpers leave the cursor in place.
@@ -268,8 +271,8 @@ define c-byte {
     dup 8 / format-int rot swap concat swap 8 % format-int concat
 }
 // source index -- source next-index generated-instruction
-define read-string {
-    1 + ""
+define read-string-tail {
+    ""
     {
         {
             at-end { "unterminated string" fail } { } if
@@ -281,12 +284,23 @@ define read-string {
     { 1 + } dip
     "n_tick(); n_push_s(\"" swap concat "\");\n" concat
 }
-// Braces return integer markers; ordinary instructions return generated text.
+// Empty literals are common in compiler-generated programs. Avoid entering
+// the byte-encoding loop when the closing quote is immediately available.
+define read-string {
+    1 + at-end { "unterminated string" fail } { } if
+    peek-byte 34 = { 1 + "n_tick(); n_push_s(\"\");\n" }
+    { read-string-tail } if
+}
+// Braces and define return integer markers; known instructions return C text.
+// The final flag is true only for generated instructions; markers and
+// unresolved words are handled by accept-special.
 define read-instruction {
-    peek-byte 34 = { read-string } {
+    peek-byte 34 = { read-string true } {
         peek-byte dup 123 = over 125 = or
-        { { 1 + } dip }
-        { drop read-word compile-token } if
+        { { 1 + } dip false } {
+            drop read-word dup "define" =
+            { drop 1000 false } { compile-token } if
+        } if
     } if
 }
 
@@ -302,15 +316,17 @@ define list-text {
     drop array-length pack "" join
 }
 
-// Compiler state: [token-count frames functions body quotation-depth].
-// Frames: [parent-frames parent-body quotation-id]. Functions and bodies are
-// fragment lists. Explicit frames let all 256 nesting levels compile without
+// Compiler state: [token-count frames functions body quotation-depth registry].
+// Registry: [newline-delimited-definition-names definition-count references].
+// Frames: [parent-frames parent-body C-function-name named-definition?].
+// Functions and bodies are fragment lists. Explicit frames let all 256 nesting levels compile without
 // consuming the host interpreter's call-depth budget.
 define token-count { 0 array-at }
 define frames { 1 array-at }
 define functions { 2 array-at }
 define body { 3 array-at }
 define quotation-depth { 4 array-at }
+define registry { 5 array-at }
 define next-count {
     token-count dup 4000 >=
     { "native compiler exceeds 4000 token limit" fail } { } if 1 +
@@ -323,20 +339,27 @@ define emit-instruction {
     dup 0 array-at frames swap
     dup 0 array-at functions swap
     dup 0 array-at body over 1 array-at 2 pack swap
-    0 array-at quotation-depth 5 pack
+    dup 0 array-at quotation-depth swap
+    0 array-at registry 6 pack
 }
-define open-quotation {
-    dup quotation-depth 256 >=
+// state function-name named? -- state
+// Keeping frame construction iterative also permits maximum-depth definitions.
+define open-frame {
+    3 pack
+    dup 0 array-at quotation-depth 256 >=
     { "quotation nesting limit exceeded" fail } { } if
-    dup next-count swap
-    dup frames over body rot dup token-count swap { 3 pack } dip
-    dup functions swap
+    dup 0 array-at next-count swap
+    dup 0 array-at frames over 0 array-at body
+    rot dup 1 array-at swap dup 2 array-at swap { 4 pack } dip
+    dup 0 array-at functions swap
     false swap
-    quotation-depth 1 + 5 pack
+    dup 0 array-at quotation-depth 1 + swap
+    0 array-at registry 6 pack
 }
+define open-quotation { dup token-count quote-name false open-frame }
 define quote-definition {
-    dup frames 2 array-at quote-name
-    "static void " swap concat "(void) {\n" concat
+    dup frames 2 array-at
+    "static inline void " swap concat "(void) {\n" concat
     swap body list-text concat "}\n" concat
 }
 define close-quotation {
@@ -344,26 +367,121 @@ define close-quotation {
     dup token-count swap
     dup frames 0 array-at swap
     dup functions over quote-definition 2 pack swap
-    dup frames 1 array-at over frames 2 array-at quote-name
-    "n_tick(); n_push_q(" swap concat ");\n" concat 2 pack swap
-    quotation-depth 1 - 5 pack
-}
-define accept-instruction {
-    dup 123 = { drop open-quotation } {
-        dup 125 = { drop close-quotation } { emit-instruction } if
+    dup frames 3 array-at {
+        dup frames 1 array-at swap
+    } {
+        dup frames 1 array-at over frames 2 array-at
+        "n_tick(); n_push_q(" swap concat ");\n" concat 2 pack swap
     } if
+    dup quotation-depth 1 - swap registry 6 pack
+}
+// Names are ASCII, and the C spelling is injective even for '-' and '_'.
+define name-first {
+    dup 95 = { drop true } {
+        dup 65 >= over 90 <= and { drop true }
+        { dup 97 >= swap 122 <= and } if
+    } if
+}
+define name-rest {
+    dup name-first { drop true } {
+        dup 45 = { drop true } { dup 48 >= swap 57 <= and } if
+    } if
+}
+define valid-name {
+    dup byte-length 0 = { drop false } {
+        dup 0 byte-at name-first swap 1
+        { over byte-length over > } {
+            over over byte-at name-rest
+            { rot } dip and rot rot 1 +
+        } while drop drop
+    } if
+}
+define word-name { "_" split "_u" join "-" split "_h" join "n_word_" swap concat }
+// definition-text name -- present? Newline boundaries prevent prefix matches.
+define has-definition { "\n" swap concat "\n" concat split array-length 1 > }
+// state registry -- state; other fields are unchanged.
+define with-registry {
+    2 pack
+    dup 0 array-at token-count swap
+    dup 0 array-at frames swap
+    dup 0 array-at functions swap
+    dup 0 array-at body swap
+    dup 0 array-at quotation-depth swap
+    1 array-at 6 pack
+}
+define register-definition {
+    dup valid-name not over compile-word false != or over "define" = or
+    { "invalid or reserved definition name" fail } { } if
+    over registry 0 array-at over has-definition
+    { "duplicate definition" fail } { } if
+    over registry 1 array-at 256 >= { "too many definitions" fail } { } if
+    // Build the new registry from [state name], retaining the name for the frame.
+    2 pack
+    dup 0 array-at registry 0 array-at over 1 array-at concat "\n" concat swap
+    dup 0 array-at registry 1 array-at 1 + swap
+    dup 0 array-at registry 2 array-at swap { 3 pack } dip
+    dup 0 array-at rot with-registry swap 1 array-at
+}
+define read-definition {
+    dup quotation-depth 0 !=
+    { "definitions are only allowed at top level" fail } { } if
+    {
+        skip-junk at-end { "expected a word" fail } { } if
+        peek-byte dup 34 = over 123 = or swap 125 = or
+        { "expected a word" fail } { } if
+        read-word
+    } dip swap register-definition
+    {
+        {
+            skip-junk at-end { "expected '{' after definition name" fail } { } if
+            peek-byte 123 != { "expected '{' after definition name" fail } { } if
+            1 +
+        } dip
+    } dip
+    word-name true open-frame
+}
+define accept-reference {
+    dup valid-name not { "unsupported native token: " swap concat fail } { } if
+    // Record every call for validation after the whole source has been parsed.
+    2 pack
+    dup 0 array-at registry 0 array-at swap
+    dup 0 array-at registry 1 array-at swap
+    dup 0 array-at registry 2 array-at over 1 array-at 2 pack swap
+    { 3 pack } dip
+    dup 0 array-at rot with-registry swap 1 array-at word-name
+    "n_tick(); n_execute(" swap concat ");\n" concat emit-instruction
+}
+define accept-special {
+    dup 1000 = { drop read-definition } {
+        dup 123 = { drop open-quotation } {
+            dup 125 = { drop close-quotation } { accept-reference } if
+        } if
+    } if
+}
+// registry -- prototypes; no output file is opened until references resolve.
+define declarations {
+    dup 0 array-at swap 2 array-at
+    { dup false != } {
+        dup 1 array-at { 0 array-at } dip
+        rot dup rot dup { has-definition } dip swap not
+        { "unsupported native token: undefined word " swap concat fail } { drop } if swap
+    } while drop
+    "\n" split { byte-length 0 > } filter
+    { word-name "static inline void " swap concat "(void);\n" concat } map "" join
 }
 
 // Cursor stays separate from the compiler state so lexer helpers stay simple.
 0 arg read-file 0
-0 false false false 0 5 pack
+0 false false false 0 "\n" 0 false 3 pack 6 pack
 { { skip-junk at-end not } dip swap } {
-    { read-instruction } dip swap accept-instruction
+    { read-instruction } dip rot rot
+    { emit-instruction } { accept-special } if
 } while
 { drop drop } dip
 dup quotation-depth 0 != { "expected '}' before end of input" fail } { } if
+dup registry declarations swap
 dup functions list-text swap body list-text
 "int main(int argc, char **argv) {\n    n_init(argc, argv);\n"
-swap concat "    return n_finish();\n}\n" concat concat
+swap concat "    return n_finish();\n}\n" concat concat concat
 "#include \"linc-native.h\"\n" swap concat
 1 arg write-file

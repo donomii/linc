@@ -6,9 +6,10 @@ executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Its own source still uses named definitions, which this stage
-cannot compile. Strings, collections, file operations, quotations, all existing combinators,
-and a byte-oriented lexer are now supported.
+compiler yet**. Named definitions, strings, collections, file operations,
+quotations, all existing combinators, and a byte-oriented lexer are supported.
+Compiling its own source still exceeds the interpreter host's 1,000,000-step
+budget. No successful compiler bootstrap is claimed.
 
 ## Build and run
 
@@ -45,6 +46,7 @@ program data; it has no interpreter options such as `-e` or `--help`.
 - `dup drop swap over rot`.
 - `{ ... }` quotations, including nested quotations and quotation values in arrays.
 - `call dip if times while each map filter`.
+- Top-level `define name { ... }`, including forward calls and recursion.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice concat`.
@@ -65,10 +67,10 @@ make native NATIVE_SOURCE=examples/native-greeting.ktn
 ./build/native-program Linc
 ```
 
-Strings can also come from program arguments. Named definitions and words outside
-the list remain unsupported. Unsupported tokens fail compilation before the
-output file is opened. Integer constants are range checked and canonicalized, including
-`INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
+Strings can also come from program arguments. Words outside the vocabulary and
+program definitions are unsupported. Unresolved calls fail compilation before
+the output file is opened. Integer constants are range checked and canonicalized,
+including `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
 so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Literal strings live in static storage in the native
 executable and need no allocation or interpreter at runtime.
@@ -102,9 +104,31 @@ make native NATIVE_SOURCE=examples/cat-or.ktn NATIVE_OUTPUT=build/cat-or
 
 Unsupported words are rejected even inside an uncalled quotation. This is an
 intentional bootstrap restriction: the interpreters instead diagnose an unknown
-word only when execution reaches it. Named recursion and forward references
-remain unavailable until definitions compile. Recursion through quotation values
-already works and is subject to the same 256-level call-depth limit.
+word only when execution reaches it. Both named recursion and recursion through
+quotation values are subject to the same 256-level call-depth limit.
+
+Definitions use the same name rules as the interpreters: an ASCII letter or `_`
+first, followed by ASCII letters, digits, `_`, or `-`. Reserved and duplicate
+names are rejected, and at most 256 definitions are permitted. Definitions are
+allowed only at top level; their bodies count as one level of quotation nesting.
+A definition registers code without executing it or leaving a quotation value
+on the stack. All definitions are visible throughout the source, so forward
+references, mutual recursion, and calls from nested quotations work.
+
+The compiler collects definition names and call references while translating,
+then resolves every reference before writing its output. C declarations precede
+all generated functions, and named calls go through the same checked call-depth
+helper as quotation calls. Name encoding escapes both `_` and `-`, preventing
+collisions such as `a-b` versus `a_hb`; source names cannot introduce C syntax.
+Unused definitions are allowed and need not be executed. Their bodies must still
+contain only supported vocabulary and resolvable calls.
+
+```sh
+make native NATIVE_SOURCE=examples/factorial.ktn NATIVE_OUTPUT=build/factorial
+./build/factorial   # 3628800
+make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
+./build/report first.txt second.txt
+```
 
 `byte-at` reads an unsigned byte (0–255), `byte-slice` copies an exact byte range,
 `concat` creates a string from two strings, and `format-int` formats the full
@@ -188,12 +212,17 @@ and `save-or-print.ktn`. Earlier file effects remain if a later quotation fails.
 The compiler reads and translates the entire input before writing. It inherits
 the host's 1 MiB text limits, execution budget, and allocation budget. It accepts
 at most 4,000 source tokens across all bodies (each opening brace counts as a
-quotation token; closing braces do not count), reserving data-stack space for
-compiler temporaries. Other host limits can be reached sooner. Whitespace and
+quotation token, including a definition body; closing braces, `define`, and
+definition names do not count), reserving data-stack space for compiler
+temporaries. Other host limits can be reached sooner. Whitespace and
 comments do not count as tokens. Explicit frame records track nested quotations
 without recursive host calls. Bodies and function definitions use immutable
 fragment lists, flattened iteratively and joined after each body is complete.
 Vocabulary lookup groups words by byte length to reduce host execution cost.
+Definition-name membership currently uses bounded, newline-delimited strings;
+reference checking and name encoding also consume the host budget. Empty string
+literals bypass the byte-encoding loop. There are no relaxed resource limits
+just for compiling the compiler.
 Encoding an individual string still repeatedly concatenates its escaped bytes,
 so large literals can exhaust the host's allocation or execution budget before
 the text limit. Output writes are non-atomic. Compilation diagnostics currently
@@ -228,16 +257,19 @@ handle closure under a low descriptor limit. Buffered-write checks use `/dev/ful
 when available; descriptor-limit checks require Unix, as does the Rust host.
 Quotation checks cover nested/first-class values, branch and loop behavior,
 map/filter stack isolation, malformed braces, nesting/call/step limits, retained
-values, and file effects inside bodies. Native test programs run with their
-source removed and an empty executable search path. `make sanitize` also runs this suite using the sanitized C host and builds the generated native
-programs with AddressSanitizer and UndefinedBehaviorSanitizer.
+values, and file effects inside bodies. Definition checks cover forward and
+mutually recursive calls, unused functions, name-encoding collisions, the
+256-definition boundary, invalid names, and hidden stacks through named calls.
+Native test programs run with their source removed and an empty executable
+search path. `make sanitize` also runs this suite using the sanitized C host
+and builds the generated native programs with AddressSanitizer and
+UndefinedBehaviorSanitizer.
 
 The next stages are:
 
-1. Add named definitions and forward references with direct compiled calls and
-   shared name validation; preserve the interpreters' top-level definition rules.
-2. Improve compiler efficiency and source diagnostics so its full source fits
-   the documented host resource budgets.
+1. Improve compiler efficiency so its full source fits the documented host
+   resource budgets; execution steps currently block a complete bootstrap.
+2. Improve input-source diagnostics and large-literal efficiency.
 3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
    native compiler to rebuild its own source.
 4. Require successive native compiler stages to emit identical C and pass the

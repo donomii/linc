@@ -1,0 +1,13 @@
+// Report file byte lengths, or "unreadable", without aborting the remaining files.
+// Run: ./kitten examples/named-file-report.ktn first.txt second.txt
+// Native: make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
+// Forward calls and small named words keep the main loop readable.
+0 arg-count { dup arg report-file 1 + } times drop
+
+define report-file {
+    dup print ": " print try-read-file
+    { byte-length format-int say }
+    { drop report-unreadable }
+    if
+}
+define report-unreadable { "unreadable" say }

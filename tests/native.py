@@ -207,6 +207,90 @@ class NativeTests(unittest.TestCase):
                            'true {"stop" fail} {} if', status=1, diagnostic='stop',
                            expected_files={'log': b'firstnextnext'})
 
+    def test_native_definitions(self):
+        for source in [
+            '9 square say define square { dup * }',
+            'define a { b } define b { 4 } a say',
+            'define unused { "never" fail } define empty {} empty 42 say',
+            'define return-quote {{6 7 *}} return-quote call say',
+            'define even {dup 0 = {drop true} {1 - odd} if} '
+            'define odd {dup 0 = {drop false} {1 - even} if} '
+            '10 even say 11 odd say 0 odd say',
+            'define a-b {1} define a_hb {2} define a_b {3} define a-ub {4} '
+            'define _ {5} define Main {6} define main {7} '
+            'a-b say a_hb say a_b say a-ub say _ say Main say main say',
+            'define x// comment before body\n{42}x say',
+            'define twice {2 *} 99 1 2 2 pack {twice} map {say} each say',
+            'define positive {0 >} 99 -1 2 2 pack {positive} filter {say} each say',
+            'define show {.s} 99 1 1 pack {show} map drop say',
+            'define empty {} 499998 {empty} times',
+            '1 define x {2} x + say',
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source)
+        self.check_program((ROOT / 'examples' / 'factorial.ktn').read_bytes())
+        self.check_program(' '.join(f'define w{i} {{{i}}}' for i in range(256)) +
+                           ' w0 say w255 say')
+        self.check_program('define deepest {' + '{' * 255 + '42 say' + '}call ' * 255 +
+                           '} deepest')
+        for source, diagnostic in [
+            ('define recurse {recurse} recurse', 'call depth limit exceeded'),
+            ('define a {b} define b {a} a', 'call depth limit exceeded'),
+            ('define hidden {drop drop} 99 1 1 pack {hidden} map', 'stack underflow'),
+            ('define hidden {2 pack} 99 1 1 pack {hidden} map',
+             'pack count exceeds available stack values'),
+            ('define empty {} 499999 {empty} times', 'execution step limit exceeded'),
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+
+    def test_native_definition_file_effects(self):
+        self.check_program((ROOT / 'examples' / 'named-file-report.ktn').read_bytes(),
+                           ['first', 'missing', 'bad', 'last'],
+                           files={'first': b'abc', 'bad': b'\0', 'last': b''})
+
+        self.check_program('"saved" write-message define write-message {"output" write-file} '
+                           'read-message say define read-message {"output" read-file}',
+                           expected_files={'output': b'saved'})
+        self.check_program('define log {"line" "log" append-file} log '
+                           'define stop {"stopped" fail} stop', status=1, diagnostic='stopped',
+                           expected_files={'log': b'line'})
+
+    def test_invalid_definitions_preserve_output(self):
+        cases = [
+            ('define', 'expected a word'), ('define {}', 'expected a word'),
+            ('define "x" {}', 'expected a word'),
+            ('define x', "expected '{'"), ('define x 3', "expected '{'"),
+            ('define x }', "expected '{'"),
+            ('define x {', "expected '}'"), ('define x {} }', "unexpected '}'"),
+            ('define x {} define x {}', 'duplicate definition'),
+            ('{ define x {} }', 'only allowed at top level'),
+            ('define outer {define inner {}}', 'only allowed at top level'),
+            (' '.join(f'define w{i} {{}}' for i in range(257)), 'too many definitions'),
+            ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
+        ]
+        for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'try-append-file',
+                     '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
+            cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
+        with tempfile.TemporaryDirectory() as directory:
+            source, output = Path(directory) / 'input.ktn', Path(directory) / 'output.c'
+            for program, diagnostic in cases:
+                with self.subTest(program=program):
+                    source.write_text('"must not execute" say ' + program)
+                    for host in HOSTS:
+                        output.write_bytes(b'keep this')
+                        result = subprocess.run([host, COMPILER, str(source), str(output)],
+                                                capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(diagnostic.encode(), result.stderr)
+                        self.assertEqual(result.stdout, b'')
+                        self.assertEqual(output.read_bytes(), b'keep this')
+                        interpreted = subprocess.run([host, str(source)],
+                                                     capture_output=True, timeout=10)
+                        self.assertEqual(interpreted.returncode, 1, interpreted.stderr)
+                        self.assertIn(diagnostic.encode(), interpreted.stderr)
+                        self.assertEqual(interpreted.stdout, b'')
+
     def test_native_string_operations(self):
         self.check_program('"" "" concat byte-length say '
                            '"cat" dup "s" concat say say '
@@ -495,7 +579,7 @@ class NativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
-            for program in ['unknown', '{unknown} drop', 'define x { 1 } x',
+            for program in ['unknown', '{unknown} drop', 'define x {missing} x',
                             '9223372036854775808', '1;system(0)']:
                 source.write_text(program)
                 for host in HOSTS:
@@ -506,12 +590,15 @@ class NativeTests(unittest.TestCase):
                     self.assertIn(b'unsupported native token:', result.stderr)
                     self.assertEqual(result.stdout, b'')
                     self.assertEqual(output.read_bytes(), b'keep this')
-            # The current bootstrap stage must not pretend to compile itself.
+            # The language subset now includes definitions, but the compiler's own
+            # source still exceeds the host's execution budget. Preserve output.
             for host in HOSTS:
+                output.write_bytes(b'keep this')
                 result = subprocess.run([host, COMPILER, COMPILER, str(output)],
                                         capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 1)
-                self.assertIn(b'unsupported native token: define', result.stderr)
+                self.assertIn(b'execution step limit exceeded', result.stderr)
+                self.assertEqual(output.read_bytes(), b'keep this')
 
 
 if __name__ == '__main__':

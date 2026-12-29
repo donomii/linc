@@ -16,8 +16,9 @@ features should be implemented and tested in both together.
 
 A third track, [`native/compile.ktn`](native/compile.ktn), is a compiler written
 in Linc that emits C for native compilation. Its first bootstrap subset produces
-standalone executables with scalars, strings, arrays, quotations, control flow,
-and file I/O, but **cannot yet compile its own source**. See
+standalone executables with scalars, strings, arrays, quotations, definitions,
+control flow, and file I/O. Its own source still exceeds the host execution
+budget, so it **cannot yet compile itself**. See
 [the native bootstrap guide](native/README.md) for the supported vocabulary and
 the path to genuine self-hosting.
 
