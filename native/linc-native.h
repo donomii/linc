@@ -8,9 +8,13 @@
 #include <errno.h>
 #include <inttypes.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define N_STRING_LIMIT (1024u * 1024u)
+#define N_MEMORY_LIMIT (128u * 1024u * 1024u)
 
 typedef enum { N_INTEGER, N_BOOLEAN, N_STRING } NType;
 typedef struct {
@@ -22,9 +26,44 @@ static size_t n_size, n_step;
 static int n_argc;
 static char **n_argv;
 
+/* Runtime allocations are retained until normal or exceptional exit, as in
+ * the C interpreter. Static literal strings and argv are borrowed. */
+typedef struct NMemory {
+    struct NMemory *next;
+    max_align_t alignment;
+    unsigned char data[];
+} NMemory;
+static NMemory *n_memory;
+static size_t n_memory_bytes;
+
+static inline void n_cleanup(void) {
+    while (n_memory) {
+        NMemory *next = n_memory->next;
+        free(n_memory);
+        n_memory = next;
+    }
+    n_memory_bytes = 0;
+}
 static inline _Noreturn void n_fail(const char *message) {
     fprintf(stderr, "<native>:instruction %zu: error: %s\n", n_step, message);
+    n_cleanup();
     exit(EXIT_FAILURE);
+}
+static inline void *n_allocate(size_t size) {
+    if (size > N_MEMORY_LIMIT - sizeof(NMemory) ||
+        size + sizeof(NMemory) > N_MEMORY_LIMIT - n_memory_bytes)
+        n_fail("memory limit exceeded");
+    NMemory *block = calloc(1, sizeof(*block) + size);
+    if (!block) n_fail("out of memory");
+    n_memory_bytes += sizeof(*block) + size;
+    block->next = n_memory;
+    n_memory = block;
+    return block->data;
+}
+static inline char *n_copy_text(const char *text, size_t length) {
+    char *copy = n_allocate(length + 1);
+    memcpy(copy, text, length);
+    return copy;
 }
 static inline void n_tick(void) {
     if (++n_step > 1000000) n_fail("execution step limit exceeded");
@@ -129,6 +168,42 @@ static inline void n_byte_length(void) {
     if (length > INT64_MAX) n_fail("string length out of range");
     n_push_i((int64_t)length);
 }
+static inline void n_byte_at(void) {
+    int64_t index = n_pop(N_INTEGER).as.integer;
+    const char *text = n_pop(N_STRING).as.string;
+    if (index < 0 || (uint64_t)index >= strlen(text))
+        n_fail("byte index out of range");
+    n_push_i((unsigned char)text[index]);
+}
+static inline void n_byte_slice(void) {
+    int64_t count = n_pop(N_INTEGER).as.integer;
+    int64_t start = n_pop(N_INTEGER).as.integer;
+    const char *text = n_pop(N_STRING).as.string;
+    size_t length = strlen(text);
+    if (start < 0 || count < 0 || (uint64_t)start > length ||
+        (uint64_t)count > length - (size_t)start)
+        n_fail("byte slice out of range");
+    if ((uint64_t)count > N_STRING_LIMIT) n_fail("byte slice exceeds 1 MiB limit");
+    n_push_s(n_copy_text(text + (size_t)start, (size_t)count));
+}
+static inline void n_concat(void) {
+    const char *right = n_pop(N_STRING).as.string;
+    const char *left = n_pop(N_STRING).as.string;
+    size_t left_length = strlen(left), right_length = strlen(right);
+    if (left_length > N_STRING_LIMIT || right_length > N_STRING_LIMIT - left_length)
+        n_fail("concatenated string exceeds 1 MiB limit");
+    char *text = n_allocate(left_length + right_length + 1);
+    memcpy(text, left, left_length);
+    memcpy(text + left_length, right, right_length);
+    n_push_s(text);
+}
+static inline void n_format_int(void) {
+    int64_t value = n_pop(N_INTEGER).as.integer;
+    char text[21]; /* Sign, 19 decimal digits, and NUL. */
+    int length = snprintf(text, sizeof(text), "%" PRId64, value);
+    if (length < 0 || (size_t)length >= sizeof(text)) n_fail("cannot format integer");
+    n_push_s(n_copy_text(text, (size_t)length));
+}
 static inline void n_fail_word(void) { n_fail(n_pop(N_STRING).as.string); }
 static inline void n_display(NValue value) {
     if (value.type == N_INTEGER) printf("%" PRId64, value.as.integer);
@@ -147,6 +222,7 @@ static inline void n_print(int mode) {
 static inline void n_init(int argc, char **argv) { n_argc = argc - 1; n_argv = argv + 1; }
 static inline int n_finish(void) {
     if (fflush(stdout) == EOF || ferror(stdout)) n_fail("cannot write standard output");
+    n_cleanup();
     return 0;
 }
 #endif

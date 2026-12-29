@@ -29,11 +29,19 @@ define compile-word {
     dup "parse-int" = { drop "n_parse_int(false);" } {
     dup "try-parse-int" = { drop "n_parse_int(true);" } {
     dup "byte-length" = { drop "n_byte_length();" } {
+    dup "byte-at" = { drop "n_byte_at();" } {
+    dup "byte-slice" = { drop "n_byte_slice();" } {
+    dup "concat" = { drop "n_concat();" } {
+    dup "format-int" = { drop "n_format_int();" } {
     dup "fail" = { drop "n_fail_word();" } {
     dup "print" = { drop "n_print(0);" } {
     dup "say" = { drop "n_print(1);" } {
     dup ".s" = { drop "n_print(2);" } {
     "unsupported native token: " swap concat fail
+    } if
+    } if
+    } if
+    } if
     } if
     } if
     } if

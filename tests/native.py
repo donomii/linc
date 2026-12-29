@@ -92,6 +92,69 @@ class NativeTests(unittest.TestCase):
         self.check_program('"before"say "error %s // literal"fail',
                            status=1, diagnostic='error %s // literal')
 
+    def test_native_string_operations(self):
+        self.check_program('"" "" concat byte-length say '
+                           '"cat" dup "s" concat say say '
+                           '"kitten" dup 3 3 byte-slice say say '
+                           '"cat" 3 0 byte-slice byte-length say '
+                           '"" 0 0 byte-slice byte-length say '
+                           '"cat" 0 byte-at say "cat" 2 byte-at say')
+        self.check_program('0 arg dup 1 2 byte-slice dup print '
+                           '0 byte-at say dup say "!" concat say', [b'a\xff\xfez'])
+        self.check_program('0 arg 0 1 byte-slice say 0 arg 1 2 byte-slice say', ['猫'])
+        self.check_program('1 format-int 2 format-int concat dup parse-int say '
+                           'dup "12" = say 0 1 byte-slice say '
+                           '0 format-int say -1 format-int say '
+                           '-9223372036854775808 format-int dup say parse-int say '
+                           '9223372036854775807 format-int dup say parse-int say')
+        self.check_program((ROOT / 'examples' / 'greeting.ktn').read_bytes(), ['Linc'])
+        self.check_program((ROOT / 'examples' / 'label-sum.ktn').read_bytes(), ['10', '-3'])
+
+    def test_native_string_errors(self):
+        for source, diagnostic in [
+            ('"" 0 byte-at', 'byte index out of range'),
+            ('"cat" -1 byte-at', 'byte index out of range'),
+            ('"cat" 3 byte-at', 'byte index out of range'),
+            ('"cat" 9223372036854775807 byte-at', 'byte index out of range'),
+            ('"cat" -1 0 byte-slice', 'byte slice out of range'),
+            ('"cat" 0 -1 byte-slice', 'byte slice out of range'),
+            ('"cat" 4 0 byte-slice', 'byte slice out of range'),
+            ('"cat" 2 2 byte-slice', 'byte slice out of range'),
+            ('"cat" 0 9223372036854775807 byte-slice', 'byte slice out of range'),
+            ('"cat" 9223372036854775807 0 byte-slice', 'byte slice out of range'),
+            ('"cat" true byte-at', 'expected integer'),
+            ('true 0 byte-at', 'expected string'),
+            ('"cat" false 0 byte-slice', 'expected integer'),
+            ('"cat" 0 false byte-slice', 'expected integer'),
+            ('false 0 0 byte-slice', 'expected string'),
+            ('true "cat" concat', 'expected string'),
+            ('"cat" true concat', 'expected string'),
+            ('true format-int', 'expected integer'),
+            ('"12" format-int', 'expected integer'),
+            ('concat', 'stack underflow'),
+            ('0 byte-at', 'stack underflow'),
+            ('0 0 byte-slice', 'stack underflow'),
+            ('format-int', 'stack underflow'),
+            # The diagnostic itself lives in the arena: print before freeing it.
+            ('"error " 42 format-int concat fail', 'error 42'),
+        ]:
+            with self.subTest(source=source):
+                self.check_program(source, status=1, diagnostic=diagnostic)
+
+    def test_native_string_limits_and_lifetime(self):
+        one_mib = '"x" ' + 'dup concat ' * 20
+        self.check_program(one_mib + 'dup byte-length say '
+                           'dup 1048575 1 byte-slice say '
+                           'dup 0 1048576 byte-slice byte-length say '
+                           '"" concat byte-length say')
+        self.check_program(one_mib + '"x" concat', status=1,
+                           diagnostic='concatenated string exceeds 1 MiB limit')
+        self.check_program(one_mib + 'dup "" concat drop ' * 128,
+                           status=1, diagnostic='memory limit exceeded')
+        # Dropping newer allocations must leave retained copies and duplicates valid.
+        self.check_program('"retained" " value" concat dup ' +
+                           '123 format-int drop ' * 50 + 'say say')
+
     def test_malformed_strings_preserve_output(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'

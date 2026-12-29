@@ -7,8 +7,8 @@ directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
 compiler yet**. Its own source still uses definitions, quotations, arrays, and
-file operations that this stage cannot compile. String literals and a byte-oriented lexer are
-now supported.
+file operations that this stage cannot compile. String literals, basic string
+operations, and a byte-oriented lexer are now supported.
 
 ## Build and run
 
@@ -44,7 +44,8 @@ program data; it has no interpreter options such as `-e` or `--help`.
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
 - `dup drop swap over rot`.
 - `+ - * / % < <= > >= = != not and or`.
-- `arg-count arg parse-int try-parse-int byte-length`.
+- `arg-count arg parse-int try-parse-int format-int`.
+- `byte-length byte-at byte-slice concat`.
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
@@ -69,6 +70,29 @@ so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Literal strings live in static storage in the native
 executable and need no allocation or interpreter at runtime.
 
+`byte-at` reads an unsigned byte (0–255), `byte-slice` copies an exact byte range,
+`concat` creates a string from two strings, and `format-int` formats the full
+signed 64-bit range. Their stack effects, strict type checks, byte-oriented
+semantics, and range errors match both interpreters. Slices can be empty or split
+UTF-8 characters; no decoding occurs. Inputs stay unchanged. The existing
+`examples/greeting.ktn` now compiles natively, as does this labeled sum:
+
+```sh
+make native NATIVE_SOURCE=examples/label-sum.ktn
+./build/native-program 10 -3   # Total: 7 units
+```
+
+Constructed strings are limited to 1 MiB each and retained in a native runtime
+arena until exit. Duplicating a value shares its string; dropping it does not
+reclaim the allocation. The arena frees all allocations on normal completion
+and on runtime errors, after printing any arena-backed error message. Its
+128 MiB allocation budget includes payloads and aligned allocation headers,
+using the C interpreter's accounting layout. Native literals remain in static
+storage and arguments are borrowed, so neither counts toward the arena budget.
+There is also no runtime parser allocation. Exact memory-exhaustion points can
+therefore differ from either interpreter; the budget does not limit total
+process memory or C compilation resources.
+
 The compiler reads and translates the entire input before writing. It inherits
 the host's 1 MiB text limits, execution budget, and allocation budget. It accepts
 at most 4,000 source tokens, reserving data-stack space for compiler temporaries;
@@ -92,7 +116,9 @@ requires identical generated C. It compiles that output with warnings treated
 as errors, then compares native exit status, output, and error categories with
 the interpreters. It also checks generated arithmetic, every non-NUL literal
 byte, escapes, comment boundaries, malformed input, and that rejected input
-leaves existing output unchanged. Native test programs run
+leaves existing output unchanged. String-operation checks include bounds and
+type errors, full-range integer formatting, the 1 MiB size boundary, retained
+values, and arena exhaustion. Native test programs run
 with their source removed and an empty executable search path. `make sanitize`
 also runs this suite using the sanitized C host and builds the generated native
 programs with AddressSanitizer and UndefinedBehaviorSanitizer.

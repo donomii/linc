@@ -193,6 +193,10 @@ errors; this word does not implicitly convert booleans or other values.
 -2 0 42 3 pack { format-int } map "," join say   // -2,0,42
 ```
 
+`examples/label-sum.ktn` formats the sum of two arguments with a label and units.
+It runs under either interpreter and the native compiler's current subset:
+`10 -3` produces `Total: 7 units`.
+
 Formatted strings use arena storage until exit. Run
 `./kitten examples/save-sum.ktn total.txt 10 -3 +5` to write `12` followed by
 a newline to `total.txt`. With only an output path, the example writes zero.

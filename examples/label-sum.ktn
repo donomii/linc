@@ -1,0 +1,5 @@
+// Run with either interpreter: examples/label-sum.ktn 10 -3
+// Or: make native NATIVE_SOURCE=examples/label-sum.ktn
+//     ./build/native-program 10 -3
+"Total: " 0 arg parse-int 1 arg parse-int + format-int concat
+" units" concat say
