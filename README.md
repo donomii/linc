@@ -135,6 +135,7 @@ changes them.
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
 | `concat` | `left right -- string`; concatenate two strings in that order |
+| `split` | `string delimiter -- array`; split at exact nonempty byte sequences |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
 | `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
@@ -168,8 +169,8 @@ including any index into an empty array. Both array operations consume the array
 operand, so use `dup` to retain it. Values retrieved from arrays retain their
 types. Arrays copy value slots and share immutable strings, quotations, and
 nested arrays; duplicating an array shares it. Array storage is charged to the
-128 MiB arena budget and lives until exit. Construction is limited by available
-stack values (at most 4,095 elements, leaving a slot for the count). Mutation,
+128 MiB arena budget and lives until exit. Arrays are limited to 4,095 elements;
+`pack` also requires available stack values and a slot for the count. Mutation,
 structural equality, and recursive display remain future work.
 
 `./kitten examples/reverse-args.ktn one two three` collects the arguments in an
@@ -254,6 +255,25 @@ unchanged. Empty strings are supported. For example:
 Run `./kitten examples/greeting.ktn Kitten` to build a greeting from an argument
 and reuse it for output and a byte count. A concatenated result may contain at
 most 1 MiB of bytes, excluding its terminating NUL. Larger results are errors.
+
+`split` consumes a string and a nonempty delimiter string and returns an array
+of string fields. It matches the delimiter's exact bytes from left to right,
+without overlapping matches, and removes the matched delimiters. Leading,
+trailing, and consecutive delimiters produce empty fields. An empty input gives
+one empty field; an absent delimiter gives one field containing the whole input.
+Neither input is changed. Matching does not interpret regular expressions,
+quoting, escapes, or Unicode character boundaries.
+
+```kitten
+"red::green::blue" "::" split { say } each   // red, green, blue
+"a,,b," "," split array-length say          // 4
+```
+
+The input is limited to 1 MiB and the result to 4,095 fields. An empty delimiter
+or an exceeded limit is a runtime error. The array and copied fields use arena
+storage until exit. Run `./kitten examples/sum-fields.ktn "10,-3,+5"` to print
+`12`. That example requires every field to be a decimal integer accepted by
+`parse-int`; empty fields, whitespace, and quoted fields are rejected.
 
 `read-file` consumes a string path and returns the file contents as an immutable
 string. Relative paths resolve against the process's working directory. The file

@@ -1,0 +1,4 @@
+// Sum comma-separated signed decimal integers in one argument.
+// Empty, quoted, or whitespace-padded fields are errors.
+// Run: ./kitten examples/sum-fields.ktn "10,-3,+5"
+0 0 arg "," split { parse-int + } each say

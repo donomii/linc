@@ -17,6 +17,7 @@
 #define STRING_LIMIT (1024u * 1024u)
 #define MEMORY_LIMIT (128u * 1024u * 1024u)
 #define STACK_LIMIT 4096
+#define ARRAY_LIMIT (STACK_LIMIT - 1)
 #define WORD_LIMIT 256
 #define DEPTH_LIMIT 256
 #define STEP_LIMIT 1000000u
@@ -141,7 +142,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file",
+    "byte-length", "byte-at", "byte-slice", "concat", "split", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "pack", "array-length", "array-at", NULL
 };
 static bool builtin(const char *name) {
@@ -443,6 +444,29 @@ static void run_word(const char *name, unsigned depth) {
             success = !write_failed && !close_result;
         }
         if (recoverable) push((Value){.type = BOOLEAN, .as.boolean = success});
+    } else if (!strcmp(name, "split")) {
+        const char *separator = pop_type(STRING).as.string;
+        const char *text = pop_type(STRING).as.string;
+        size_t separator_length = strlen(separator), text_length = strlen(text);
+        if (!separator_length) fail("split requires a nonempty delimiter");
+        if (text_length > STRING_LIMIT) fail("split input exceeds 1 MiB limit");
+        const char *start = text, *match;
+        size_t count = 1;
+        while ((match = strstr(start, separator))) {
+            if (count == ARRAY_LIMIT) fail("split exceeds %u element limit", (unsigned)ARRAY_LIMIT);
+            ++count;
+            start = match + separator_length;
+        }
+        Array *array = allocate(sizeof(*array) + count * sizeof(Value));
+        array->length = count;
+        start = text;
+        for (size_t i = 0; i < count; ++i) {
+            match = strstr(start, separator);
+            size_t length = (size_t)((match ? match : text + text_length) - start);
+            array->items[i] = (Value){.type = STRING, .as.string = copy_text(start, length)};
+            if (match) start = match + separator_length;
+        }
+        push((Value){.type = ARRAY, .as.array = array});
     } else if (!strcmp(name, "concat")) {
         const char *right = pop_type(STRING).as.string;
         const char *left = pop_type(STRING).as.string;

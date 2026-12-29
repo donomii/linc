@@ -485,6 +485,57 @@ class LanguageTests(unittest.TestCase):
                 expected = ''.join(f'{byte}\n' for byte in text.encode('utf-8'))
                 self.assertEqual(result.stdout, expected)
 
+    def test_split(self):
+        cases = [(b'', b','), (b'abc', b','), (b',a,,b,', b','),
+                 (b'one::two::', b'::'), (b'aaa', b'aa'), (b'ab', b'longer'),
+                 (b'a\r\nb\r\n', b'\r\n'), ('猫é猫'.encode('utf-8'), '猫'.encode('utf-8')),
+                 (b'\x80\xff\x80', b'\xff'), ('猫'.encode('utf-8'), b'\x8c'),
+                 (b'{ unknown }', b',')]
+        for data, delimiter in cases:
+            with self.subTest(data=data, delimiter=delimiter):
+                result = subprocess.run(
+                    [BINARY, '-e', '0 arg 1 arg split dup array-length say { say } each',
+                     data, delimiter], capture_output=True, timeout=10)
+                fields = data.split(delimiter)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, str(len(fields)).encode() + b'\n' +
+                                 b''.join(field + b'\n' for field in fields))
+                self.assertEqual(result.stderr, b'')
+        self.ok('"a,b" dup "," split { say } each say', 'a\nb\na,b\n')
+        self.ok('"12,30" "," split 0 swap { parse-int + } each say', '42\n')
+
+    def test_split_errors_and_limits(self):
+        for source, message in [
+            ('split', 'stack underflow'), ('"," split', 'stack underflow'),
+            ('1 "," split', 'expected string'), ('"a" 1 split', 'expected string'),
+            ('"a" "" split', 'nonempty delimiter'), ('"" "" split', 'nonempty delimiter'),
+            ('define split {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        result = run(args=['-e', '0 arg "," split array-length say', ',' * 4094])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '4095\n')
+        result = run(args=['-e', '0 arg ","\nsplit', ',' * 4095])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('<command>:2:1: error: split exceeds 4095 element limit', result.stderr)
+        self.ok('"x" 20 { dup concat } times "," split 0 array-at byte-length say', '1048576\n')
+
+    def test_sum_fields_example(self):
+        example = str(ROOT / 'examples' / 'sum-fields.ktn')
+        for text, expected in [('10,-3,+5', 12), ('0008', 8),
+                               ('-9223372036854775808,9223372036854775807', -1)]:
+            result = run(args=[example, text])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{expected}\n')
+            self.assertEqual(result.stderr, '')
+        for text, message in [('', 'invalid integer string'), ('1,,2', 'invalid integer string'),
+                              ('1, 2', 'invalid integer string'), ('"1",2', 'invalid integer string'),
+                              ('9223372036854775807,1', 'integer overflow')]:
+            result = run(args=[example, text])
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(message, result.stderr)
+
     def test_concat(self):
         for left, right in [('', ''), ('', 'cat'), ('cat', ''), ('kit', 'ten'),
                             ('猫', 'é'), ('a\n', '\tb')]:
