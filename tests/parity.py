@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Deterministic C/Rust differential tests, in addition to the shared oracle suite."""
+from pathlib import Path
+import random
+import subprocess
+import sys
+import tempfile
+import unittest
+
+BINARIES = [str(Path(p).resolve()) for p in sys.argv[1:3]]
+del sys.argv[1:3]
+if len(BINARIES) != 2:
+    raise SystemExit('usage: parity.py C_BINARY RUST_BINARY')
+
+
+def execute(binary, source, args=()):
+    result = subprocess.run([binary, '-', *args], input=source,
+                            capture_output=True, timeout=10)
+    return result.returncode, result.stdout, result.stderr
+
+
+class ParityTests(unittest.TestCase):
+    def same(self, source, args=()):
+        if isinstance(source, str):
+            source = source.encode()
+        results = [execute(binary, source, args) for binary in BINARIES]
+        self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_generated_stack_programs(self):
+        rng = random.Random(20261229)
+        words = ['dup', 'drop', 'swap', 'over', 'rot', '+', '-', '*', '/', '%',
+                 '<', '<=', '>', '>=', '=', '!=', 'not', 'and', 'or',
+                 'format-int', 'parse-int', 'try-parse-int', 'say', '.s']
+        literals = ['-9223372036854775808', '9223372036854775807', '-1', '0',
+                    '1', '42', 'true', 'false', '"12"', '""', '{}', '0 pack']
+        for _ in range(200):
+            # Includes deliberate underflows, type errors, and arithmetic errors.
+            program = [rng.choice(literals) for _ in range(rng.randrange(1, 8))]
+            program += [rng.choice(words + literals) for _ in range(15)]
+            self.same(' '.join(program) + ' .s')
+
+    def test_generated_combinators(self):
+        rng = random.Random(37)
+        for _ in range(100):
+            values = [rng.randrange(-100, 101) for _ in range(rng.randrange(20))]
+            array = ' '.join(map(str, values)) + f' {len(values)} pack'
+            offset, modulus = rng.randrange(-10, 11), rng.randrange(1, 9)
+            self.same(f'{array} {{ {offset} + }} map {{ {modulus} % 0 = }} filter '
+                      '{ format-int } map "," join say')
+            self.same(f'{array} 0 swap {{ + }} each say')
+        for program in [
+            'define square { dup * } 7 { square } call say',
+            'define a { b } a say define b { 42 }',
+            '5 { dup 0 > } { dup say 1 - } while drop',
+            '99 1 2 2 pack { 42 swap 1 pack { 1 + } map 0 array-at + } map { say } each say',
+            '99 1 1 pack { drop drop true } filter',
+            '1 1 pack { dup } map', 'false true 2 pack {} filter { say } each',
+            '1 2 { + } dip', 'true { 1 } { unknown } if say',
+        ]:
+            self.same(program)
+
+    def test_parser_and_diagnostics(self):
+        for program in [
+            '', '// EOF comment', '1//comment\n2 + say', '\v\f42 say',
+            '"猫"\n1 swap +', '"escaped\\ntext" print\nmissing',
+            '"bad\\q"', '"unterminated', '}', '{', '{ define a {} }',
+            'define a 1', 'define 1 {}', 'define dup {}', 'define a {} define a {}',
+            '9223372036854775808', '-9223372036854775809',
+            '"nothing" say {', 'define forever { forever } forever',
+            '{' * 257 + '}' * 257, '\x00',
+        ]:
+            with self.subTest(program=program[:80]):
+                self.same(program)
+        self.same(b'"\x80\xff" dup byte-length say print')
+        self.same('0 arg byte-length say 0 arg print', [b'\x80\xff'])
+
+    def test_file_effects(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'source.bin'
+            output = Path(directory) / 'output.bin'
+            for content in [b'', b'a\n\nb', b'\xff\n', b'bad\x00data']:
+                source.write_bytes(content)
+                results = []
+                for binary in BINARIES:
+                    output.write_bytes(b'prefix\n')
+                    result = execute(binary, b'0 arg try-read-file { "!" concat } '
+                                     b'{ drop "fallback" } if 1 arg try-append-file say '
+                                     b'1 arg read-file print', [str(source), str(output)])
+                    results.append((result, output.read_bytes()))
+                self.assertEqual(results[0], results[1])
+
+
+if __name__ == '__main__':
+    unittest.main(verbosity=2)

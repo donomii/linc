@@ -1,4 +1,4 @@
-name: C interpreter
+name: C and Rust interpreters
 on: [push, pull_request]
 permissions:
   contents: read
@@ -7,5 +7,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - run: rustc --version
+      - run: rustfmt --check --edition 2021 kitten.rs
       - run: make test
       - run: make sanitize

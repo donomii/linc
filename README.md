@@ -1,9 +1,18 @@
-# Linc — a Kitten-inspired language in C
+# Linc — a Kitten-inspired language in C and Rust
 
 A small, original implementation of a concatenative language: values go on a
 stack, words transform that stack, and quotations let programs compose other
-programs. The interpreter, parser, and runtime are all in **`kitten.c`** and need
-only a C11 compiler and the C standard library.
+programs. Two independent interpreters implement the same language:
+
+| Implementation | Source | Executable | Requirements |
+| --- | --- | --- | --- |
+| C | `kitten.c` | `kitten` | C11 compiler and C standard library |
+| Rust | `kitten.rs` | `kitten-rs` | Current stable Rust, Unix (tested on Linux) |
+
+Each parser and runtime lives in one source file. The Rust implementation uses
+the standard library with no third-party crates and does not invoke the C
+interpreter. Both run the same examples and conformance tests; new language
+features should be implemented and tested in both together.
 
 This is a proof of concept toward a useful new version of Kitten. It is **not
 source-compatible with upstream Kitten**: this first milestone uses postfix
@@ -15,7 +24,9 @@ permissions/effects, modules, and native compilation.
 ```sh
 make
 ./kitten -e '6 7 * say'
+./kitten-rs -e '6 7 * say'
 ./kitten examples/factorial.ktn
+./kitten-rs examples/factorial.ktn
 printf '"hello" say\n' | ./kitten
 ```
 
@@ -23,7 +34,12 @@ Or build directly, without Make:
 
 ```sh
 cc -std=c11 -O2 -Wall -Wextra -Wpedantic kitten.c -o kitten
+rustc --edition=2021 -O kitten.rs -o kitten-rs
 ```
+
+`make` builds both; `make kitten` and `make kitten-rs` build only one. If Rust is
+installed outside your `PATH`, pass `RUSTC=/path/to/rustc` to Make. All CLI forms
+and examples below also work with `kitten-rs` in place of `kitten`.
 
 `kitten FILE` executes a file; `kitten -e PROGRAM` executes text. With no argument
 or `-`, it reads standard input until EOF. This is batch input, not yet a REPL.
@@ -386,12 +402,14 @@ never evaluated as source. For example:
 Reads are limited to 1 MiB and reject embedded NUL bytes; other bytes, including
 non-UTF-8 data, are preserved. Open, read, close, size, and NUL errors stop the
 program with a diagnostic at the `read-file` word. No partial string is returned.
-Source and file reads share one reusable 1 MiB scratch buffer plus one byte for
+In C, source and file reads share one reusable 1 MiB scratch buffer plus one byte for
 detecting oversized input. After a complete, valid read, only the actual contents
 plus a terminating NUL and allocation header are copied into the arena. Later
 reads do not change earlier strings. Read, size, and NUL errors add no data
 to the arena. Successfully read contents still live until process
-exit, even when dropped or when closing the file subsequently fails.
+exit, even when dropped or when closing the file subsequently fails. Rust uses
+a temporary bounded byte buffer for each read and retains only validated
+contents. It also closes files explicitly so close failures can be reported.
 
 `./kitten examples/file-sizes.ktn first.txt second.txt` prints each file's byte
 length in argument order, demonstrating a batch of reads without retaining a
@@ -492,13 +510,23 @@ Every executed token, every `times`, `each`, `map`, or `filter` iteration, and e
 condition check (including the final false check) consumes a step, even for empty
 quotations.
 These are explicit prototype limits, not a sandbox for hostile code.
-All parsed objects and constructed strings live for the program's duration and
-are freed at exit; there is no garbage collector yet. Dropping a string does not
-reclaim its allocation. Arena allocations are capped at 128 MiB in total,
-including their bookkeeping headers; exceeding the budget is a runtime or parse
-error. This budget does not include the stack, command-line arguments, the shared
-read buffer, C library buffers, or allocator overhead. Definitions and quotations
-share immutable objects.
+Constructed strings and arrays are retained until exit in both implementations;
+dropping a value does not reclaim its allocation. C uses an arena; Rust retains
+reference-counted immutable objects. Both enforce a 128 MiB allocation budget.
+C charges payloads and arena headers. Rust charges source bytes, parser nodes,
+token/string bytes and array value slots, plus a fixed 32-byte bookkeeping charge
+per allocation. Exact exhaustion points can differ because the representations
+differ. These are allocation budgets, not limits on total process memory:
+temporary buffers, allocator overhead, stack space, and command-line arguments
+are outside them. Definitions and quotations share immutable objects.
+
+The Rust port currently requires Unix for raw byte arguments and paths and uses
+one small `close` FFI wrapper to detect errors that Rust's `File` destructor
+otherwise ignores. C retains its portable C11 build. Operating-system I/O error
+text and help text can differ between executables; Rust renders invalid UTF-8 in
+diagnostic names with replacement characters. Language strings, file contents,
+and program arguments remain raw bytes. Full Windows support for Rust and an
+identical cross-implementation allocation accounting model are future work.
 
 File reading, file writing, and standard output are available. Streaming I/O and
 networking are not implemented yet.
@@ -506,15 +534,23 @@ networking are not implemented yet.
 ## Tests
 
 ```sh
-make test       # Python 3 standard library; black-box language and CLI tests
-make sanitize   # same suite with AddressSanitizer and UndefinedBehaviorSanitizer
+make test         # shared suite against both interpreters, plus differential tests
+make test-c       # C only
+make test-rust    # Rust only
+make test-parity  # compare C and Rust on deterministic generated programs
+make sanitize     # C suite with AddressSanitizer and UndefinedBehaviorSanitizer
+rustfmt --check --edition 2021 kitten.rs
 ```
 
 The sanitizer target requires compiler sanitizer runtimes. Tests exercise
 combinators, recursion, CLI input, diagnostics, resource limits, and checked
-arithmetic against an independent Python integer oracle. CI runs both targets.
+arithmetic against an independent Python integer oracle. The differential suite
+compares exit status, stdout, stderr, and file effects on generated stack
+programs, combinators, parsing errors, and byte-oriented I/O. CI runs both
+implementations, the parity suite, Rust formatting, and C sanitizers. Tests use
+only Python's standard library.
 
-## Next small milestones
+## Next milestones
 
 1. Improve diagnostics and add a persistent REPL.
 2. Add byte/string operations and collections with clear ownership rules.
@@ -525,11 +561,12 @@ arithmetic against an independent Python integer oracle. CI runs both targets.
    against local loopback servers.
 7. Revisit the execution engine and native compilation after semantics stabilize.
 
-Each milestone should be split into small, tested commits with working examples.
+Medium-sized, coherent increments are welcome, with shared tests and working
+examples. Development maintains both implementations side by side.
 
 ## Public, open-source references
 
-The only language reference consulted for this first implementation is
+The language reference consulted for the first implementation is
 [Jon Purdy's Kitten](https://github.com/evincarofautumn/kitten), distributed under
 [the MIT license](https://github.com/evincarofautumn/kitten/blob/master/LICENSE.md).
 Its public README and `common.ktn` informed the concatenative vocabulary and
@@ -537,5 +574,12 @@ quotation model. No upstream implementation code is copied or vendored.
 All future references must also be public and open source; record their source
 and license when using them. Do not use private repositories or unpublished work
 as implementation references.
+
+The Rust port follows this repository's public MIT-licensed C implementation
+and language tests. The public [Rust standard-library documentation](https://doc.rust-lang.org/std/),
+particularly [`File` and its close-error behavior](https://doc.rust-lang.org/std/fs/struct.File.html),
+was also consulted. Rust is distributed under [MIT](https://github.com/rust-lang/rust/blob/main/LICENSE-MIT)
+or [Apache-2.0](https://github.com/rust-lang/rust/blob/main/LICENSE-APACHE).
+No external implementation code is copied or vendored.
 
 This original implementation is distributed under the MIT license in `LICENSE`.

@@ -62,6 +62,11 @@ class LanguageTests(unittest.TestCase):
         self.ok('4095 { 7 } times 4095 pack dup array-length say 4094 array-at say',
                 '4095\n7\n')
 
+    def test_deep_array_lifetime(self):
+        # Construction is iterative; releasing a deep chain must not exhaust
+        # the native stack in either implementation.
+        self.ok('0 pack 20000 { 1 pack } times drop "done" say', 'done\n')
+
     def test_array_errors(self):
         for source, message in [
             ('pack', 'stack underflow'), ('true pack', 'expected integer'),
