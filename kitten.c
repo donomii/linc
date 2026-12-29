@@ -22,11 +22,15 @@
 #define STEP_LIMIT 1000000u
 
 typedef struct Node Node;
-typedef enum { INTEGER, BOOLEAN, STRING, QUOTATION } Type;
+typedef struct Array Array;
+typedef enum { INTEGER, BOOLEAN, STRING, QUOTATION, ARRAY } Type;
 typedef struct {
     Type type;
-    union { int64_t integer; bool boolean; char *string; Node *quotation; } as;
+    union {
+        int64_t integer; bool boolean; char *string; Node *quotation; Array *array;
+    } as;
 } Value;
+struct Array { size_t length; Value items[]; };
 struct Node {
     bool is_word;
     char *word;
@@ -62,7 +66,7 @@ static void cleanup(void) {
     }
     memory_bytes = 0;
 }
-static void fail(const char *format, ...) {
+static _Noreturn void fail(const char *format, ...) {
     va_list args;
     fprintf(stderr, "%s:%zu:%zu: error: ", filename, error_line, error_column);
     va_start(args, format);
@@ -138,7 +142,7 @@ static const char *const builtin_names[] = {
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
     "byte-length", "byte-at", "byte-slice", "concat", "read-file", "write-file",
-    "try-parse-int", "try-read-file", "try-write-file", NULL
+    "try-parse-int", "try-read-file", "try-write-file", "pack", "array-length", "array-at", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -253,7 +257,7 @@ static void need(size_t count) {
     if (stack_size < count) fail("stack underflow: need %zu values, have %zu", count, stack_size);
 }
 static Value pop_type(Type type) {
-    static const char *const names[] = {"integer", "boolean", "string", "quotation"};
+    static const char *const names[] = {"integer", "boolean", "string", "quotation", "array"};
     need(1);
     Value value = stack[--stack_size];
     if (value.type != type) fail("expected %s, got %s", names[type], names[value.type]);
@@ -268,6 +272,7 @@ static void display(Value value) {
     case BOOLEAN: fputs(value.as.boolean ? "true" : "false", stdout); break;
     case STRING: fputs(value.as.string, stdout); break;
     case QUOTATION: fputs("<quotation>", stdout); break;
+    case ARRAY: fputs("<array>", stdout); break;
     }
 }
 static int64_t arithmetic(const char *op, int64_t a, int64_t b) {
@@ -300,6 +305,7 @@ static bool equal(Value a, Value b) {
     case BOOLEAN: return a.as.boolean == b.as.boolean;
     case STRING: return !strcmp(a.as.string, b.as.string);
     case QUOTATION: fail("quotation equality is not supported");
+    case ARRAY: fail("array equality is not supported");
     }
     return false;
 }
@@ -320,6 +326,24 @@ static void run_word(const char *name, unsigned depth) {
         stack[stack_size - 3] = stack[stack_size - 2];
         stack[stack_size - 2] = stack[stack_size - 1];
         stack[stack_size - 1] = a;
+    } else if (!strcmp(name, "pack")) {
+        int64_t count = pop_type(INTEGER).as.integer;
+        if (count < 0) fail("pack requires a nonnegative count");
+        if ((uint64_t)count > stack_size) fail("pack count exceeds available stack values");
+        size_t length = (size_t)count; /* Bounded by STACK_LIMIT before allocation. */
+        Array *array = allocate(sizeof(*array) + length * sizeof(Value));
+        array->length = length;
+        stack_size -= length;
+        memcpy(array->items, stack + stack_size, length * sizeof(Value));
+        push((Value){.type = ARRAY, .as.array = array});
+    } else if (!strcmp(name, "array-length")) {
+        Array *array = pop_type(ARRAY).as.array;
+        push((Value){.type = INTEGER, .as.integer = (int64_t)array->length});
+    } else if (!strcmp(name, "array-at")) {
+        int64_t index = pop_type(INTEGER).as.integer;
+        Array *array = pop_type(ARRAY).as.array;
+        if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
+        push(array->items[(size_t)index]);
     } else if (!strcmp(name, "call")) {
         execute(pop_type(QUOTATION).as.quotation, depth + 1);
     } else if (!strcmp(name, "dip")) {

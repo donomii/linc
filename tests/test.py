@@ -43,6 +43,57 @@ class LanguageTests(unittest.TestCase):
                 '2 1\n2 1 2\n1 2 2\n1 2 2\n')
         self.ok('.s', '\n')
 
+    def test_arrays(self):
+        self.ok('0 pack dup array-length say say', '0\n<array>\n')
+        self.ok('"kept" 10 "cat" true 3 pack dup array-length say '
+                'dup 0 array-at say dup 1 array-at say 2 array-at say say',
+                '3\n10\ncat\ntrue\nkept\n')
+        self.ok('{ 6 7 * } 1 pack 0 array-at call say', '42\n')
+        self.ok('42 1 pack 1 pack 0 array-at 0 array-at say', '42\n')
+        self.ok('"cat" 1 pack dup 0 array-at "s" concat say 0 array-at say', 'cats\ncat\n')
+        self.ok('1 2 2 pack dup .s drop 0 array-at say', '<array> <array>\n1\n')
+        self.ok('0 pack 0 = say', 'false\n')
+        # Preserve ordering and signed integer values against a Python oracle.
+        values = [-(2**63), -9, 0, 17, 2**63 - 1]
+        source = ' '.join(map(str, values)) + f' {len(values)} pack '
+        source += ' '.join(f'dup {i} array-at say' for i in range(len(values))) + ' drop'
+        self.ok(source, ''.join(f'{value}\n' for value in values))
+        # The count itself occupies the last available stack slot.
+        self.ok('4095 { 7 } times 4095 pack dup array-length say 4094 array-at say',
+                '4095\n7\n')
+
+    def test_array_errors(self):
+        for source, message in [
+            ('pack', 'stack underflow'), ('true pack', 'expected integer'),
+            ('-1 pack', 'nonnegative count'), ('1 pack', 'exceeds available stack values'),
+            ('1 2 pack', 'exceeds available stack values'),
+            ('9223372036854775807 pack', 'exceeds available stack values'),
+            ('array-length', 'stack underflow'), ('1 array-length', 'expected array'),
+            ('array-at', 'stack underflow'), ('0 array-at', 'stack underflow'),
+            ('0 pack true array-at', 'expected integer'), ('"cat" 0 array-at', 'expected array'),
+            ('0 pack 0 array-at', 'array index out of range'),
+            ('42 1 pack -1 array-at', 'array index out of range'),
+            ('42 1 pack 1 array-at', 'array index out of range'),
+            ('42 1 pack 9223372036854775807 array-at', 'array index out of range'),
+            ('0 pack dup =', 'array equality is not supported'),
+            ('0 pack dup !=', 'array equality is not supported'),
+            ('0 pack call', 'expected quotation, got array'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for word in ['pack', 'array-length', 'array-at']:
+            self.bad(f'define {word} {{}}', 'invalid or reserved')
+        self.bad('0 pack 0\narray-at', '<stdin>:2:1: error: array index out of range')
+
+    def test_reverse_args_example(self):
+        example = str(ROOT / 'examples' / 'reverse-args.ktn')
+        for arguments in [[], ['one'], ['one', 'two', 'three'], ['', 'two words', '猫', '--help']]:
+            with self.subTest(arguments=arguments):
+                result = run(args=[example, *arguments])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, ''.join(value + '\n' for value in reversed(arguments)))
+                self.assertEqual(result.stderr, '')
+
     def test_arithmetic_and_logic(self):
         self.ok('7 3 + say 7 3 - say 7 3 * say 7 3 / say 7 3 % say',
                 '10\n4\n21\n2\n1\n')

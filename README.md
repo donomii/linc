@@ -91,8 +91,9 @@ define factorial {
 10 factorial say                     // 3628800
 ```
 
-Values are signed 64-bit decimal integers, `true`/`false`, strings, and `{ ... }`
-quotations. Strings store bytes (including UTF-8) and accept the escapes `\n`,
+Values are signed 64-bit decimal integers, `true`/`false`, strings, `{ ... }`
+quotations, and immutable arrays constructed with `pack`. Strings store bytes
+(including UTF-8) and accept the escapes `\n`,
 `\r`, `\t`, `\"`, and `\\`; strings have no embedded NUL support. `//` starts a line comment
 outside strings. Separate words with whitespace; braces and quotes are delimiters.
 
@@ -112,6 +113,9 @@ changes them.
 | `swap` | `a b -- b a` |
 | `over` | `a b -- a b a` |
 | `rot` | `a b c -- b c a` |
+| `pack` | `v0 ... vN-1 N -- array`; collect the top N values in stack order |
+| `array-length` | `array -- integer`; number of elements |
+| `array-at` | `array index -- value`; retrieve an element (zero-based) |
 | `call` | `quotation -- ...`; execute quotation |
 | `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
 | `if` | `boolean then else -- ...`; execute one of two quotations |
@@ -142,7 +146,33 @@ Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates towa
 zero; remainder has the dividend's sign. Overflow and division by zero are
 errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:
 integers are not implicitly truthy. String equality compares bytes. Comparing
-two quotations is an error; quotations print as `<quotation>`.
+two quotations or two arrays is an error; they print as `<quotation>` and
+`<array>`, respectively.
+
+`pack` consumes a nonnegative count and that many values immediately below it.
+Element zero is the bottommost collected value; other stack values remain in
+place. `0 pack` creates an empty array. Arrays may mix integers, booleans,
+strings, quotations, and other arrays. There is no array literal syntax yet.
+
+```kitten
+10 "cat" true 3 pack
+dup array-length say                  // 3
+dup 0 array-at say                    // 10
+1 array-at say                        // cat
+{ 6 7 * } 1 pack 0 array-at call say   // 42 (retrieval does not execute it)
+```
+
+`array-at` requires `0 <= index < array-length`; invalid indexes are errors,
+including any index into an empty array. Both array operations consume the array
+operand, so use `dup` to retain it. Values retrieved from arrays retain their
+types. Arrays copy value slots and share immutable strings, quotations, and
+nested arrays; duplicating an array shares it. Array storage is charged to the
+128 MiB arena budget and lives until exit. Construction is limited by available
+stack values (at most 4,095 elements, leaving a slot for the count). Mutation,
+structural equality, and recursive display remain future work.
+
+`./kitten examples/reverse-args.ktn one two three` collects the arguments in an
+array and prints `three`, `two`, and `one` on separate lines.
 
 `while` consumes two quotations. It runs the condition, consumes its top boolean,
 and runs the body if that boolean is `true`; then it checks again. A `false`
