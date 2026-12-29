@@ -78,10 +78,101 @@ define compile-token {
     "n_tick(); " swap concat "\n" concat
 }
 
-// Remove line comments, normalize common whitespace, then translate.
-0 arg read-file "\n" split { "//" split 0 array-at } map " " join
-"\r" split " " join "\t" split " " join
-" " split { byte-length 0 > } filter { compile-token } map "" join
+// Lexer cursors are (source byte-index). These helpers leave the cursor in place.
+define at-end { over byte-length over <= }
+define peek-byte { over over byte-at }
+define whitespace { dup 32 = swap dup 9 >= swap 13 <= and or }
+define starts-comment {
+    peek-byte 47 = {
+        over byte-length over - 2 >=
+        { over over 2 byte-slice "//" = } { false } if
+    } { false } if
+}
+define skip-junk {
+    {
+        at-end { false }
+        { peek-byte whitespace { true } { starts-comment } if } if
+    } {
+        peek-byte whitespace { 1 + } {
+            2 +
+            { at-end { false } { peek-byte 10 != } if } { 1 + } while
+        } if
+    } while
+}
+define word-end {
+    at-end { true } {
+        peek-byte dup whitespace { drop true } {
+            dup 34 = { drop true } {
+                dup 123 = { drop true } {
+                    125 = { true } { starts-comment } if
+                } if
+            } if
+        } if
+    } if
+}
+// A temporary [source end start] record keeps slicing separate from scanning.
+define word-text {
+    dup 0 array-at over 2 array-at
+    rot dup 1 array-at swap 2 array-at - byte-slice
+}
+// source index -- source next-index token
+define read-word {
+    dup { { word-end not } { 1 + } while } dip
+    3 pack dup 0 array-at over 1 array-at rot word-text
+}
+define escaped-byte {
+    dup 110 = { drop 10 } {
+    dup 114 = { drop 13 } {
+    dup 116 = { drop 9 } {
+    dup 34 = { } {
+    dup 92 = { } { drop "unknown string escape" fail } if
+    } if } if } if } if
+}
+// source index -- source next-index decoded-byte
+define read-string-byte {
+    peek-byte 92 = {
+        1 + at-end { "unterminated string escape" fail } { } if
+        peek-byte escaped-byte
+    } { peek-byte } if
+    { 1 + } dip
+}
+// Encode every byte with exactly three octal digits. This avoids variable-width
+// escapes, trigraphs, and assumptions about the C compiler's source encoding.
+define c-byte {
+    dup 64 / format-int "\\" swap concat swap 64 %
+    dup 8 / format-int rot swap concat swap 8 % format-int concat
+}
+// source index -- source next-index generated-instruction
+define read-string {
+    1 + ""
+    {
+        {
+            at-end { "unterminated string" fail } { } if
+            peek-byte 34 !=
+        } dip swap
+    } {
+        { read-string-byte } dip swap c-byte concat
+    } while
+    { 1 + } dip
+    "n_tick(); n_push_s(\"" swap concat "\");\n" concat
+}
+define read-instruction {
+    peek-byte 34 = { read-string } {
+        peek-byte dup 123 = swap 125 = or
+        { "unsupported native token: quotation delimiter" fail } { } if
+        read-word compile-token
+    } if
+}
+
+// Keep emitted fragments below the cursor, then join once. Reserve stack room
+// for lexer/compiler temporaries instead of letting pack silently set the limit.
+// Loop state: instruction-fragments... source index fragment-count.
+0 arg read-file 0 0
+{ { skip-junk at-end not } dip swap } {
+    dup 4000 >= { "native compiler exceeds 4000 token limit" fail } { } if
+    { read-instruction } dip 1 + { rot rot } dip
+} while
+{ drop drop } dip pack "" join
 "#include \"linc-native.h\"\nint main(int argc, char **argv) {\n    n_init(argc, argv);\n"
 swap concat "    return n_finish();\n}\n" concat
 1 arg write-file

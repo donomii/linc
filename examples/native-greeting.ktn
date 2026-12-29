@@ -1,0 +1,4 @@
+// Compile with: make native NATIVE_SOURCE=examples/native-greeting.ktn
+// Then run: ./build/native-program Linc
+"Hello, " print 0 arg print "!\n" print
+"String literals preserve // comments, \"quotes\", and UTF-8: 猫" say

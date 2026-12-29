@@ -6,8 +6,9 @@ executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Its own source uses definitions, quotations, strings, arrays,
-and file operations that this stage cannot compile.
+compiler yet**. Its own source still uses definitions, quotations, arrays, and
+file operations that this stage cannot compile. String literals and a byte-oriented lexer are
+now supported.
 
 ## Build and run
 
@@ -40,25 +41,43 @@ program data; it has no interpreter options such as `-e` or `--help`.
 
 ## Supported subset
 
-- Signed 64-bit decimal integers and `true` / `false`.
+- Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
 - `dup drop swap over rot`.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int byte-length`.
 - `print say .s fail`.
-- Spaces, tabs, CR, LF, and `//` line comments (including adjacent comments).
+- All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
+  line comments outside strings, including comments adjacent to words.
 
-Strings can come from program arguments; source string literals are not yet
-supported. Neither are definitions, quotations, combinators, collections, file
-operations, or other words outside the list. Unsupported tokens fail compilation
-before the output file is opened. Integer constants are range checked and
-canonicalized, including `INT64_MIN`; arbitrary source text is never inserted
-into generated C.
+The lexer is written in Linc and scans bytes with explicit cursor state. Strings
+accept the same `\n`, `\r`, `\t`, `\"`, and `\\` escapes as both interpreters.
+Literal newlines, UTF-8, and non-UTF-8 bytes are preserved. Quotes delimit tokens
+even without surrounding spaces; `//` inside a string is ordinary content.
+Unknown escapes and unterminated strings fail compilation. For example:
+
+```sh
+make native NATIVE_SOURCE=examples/native-greeting.ktn
+./build/native-program Linc
+```
+
+Strings can also come from program arguments. Definitions, quotations,
+combinators, collections, file operations, and words outside the list remain
+unsupported. Unsupported tokens fail compilation before the output file is
+opened. Integer constants are range checked and canonicalized, including
+`INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
+so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
+alter generated C syntax. Literal strings live in static storage in the native
+executable and need no allocation or interpreter at runtime.
 
 The compiler reads and translates the entire input before writing. It inherits
-the host's 1 MiB text limits, 4,095-field limit for each `split` (including empty
-fields during whitespace normalization), execution budget, and allocation
-budget. Output writes are non-atomic. A future lexer should replace this
-whitespace-based tokenization before supporting string literals.
+the host's 1 MiB text limits, execution budget, and allocation budget. It accepts
+at most 4,000 source tokens, reserving data-stack space for compiler temporaries;
+other host limits can be reached sooner. Whitespace and comments no longer count
+as `split` fields. Emitted instruction fragments are joined once at the end.
+Encoding an individual string still repeatedly concatenates its escaped bytes,
+so large literals can exhaust the host's allocation or execution budget before
+the text limit. Output writes are non-atomic. Compilation diagnostics currently
+point into the compiler source, rather than the input source being compiled.
 
 The native runtime uses the same checked arithmetic, strict types, operand order,
 4,096-value stack, and output behavior for this subset. It counts each source
@@ -71,16 +90,17 @@ interpreters. No static stack-effect inference is claimed.
 `make test-native` runs this compiler through both the C and Rust hosts and
 requires identical generated C. It compiles that output with warnings treated
 as errors, then compares native exit status, output, and error categories with
-the interpreters. It also checks generated arithmetic, input rejection, and
-that rejected input leaves existing output unchanged. Native test programs run
+the interpreters. It also checks generated arithmetic, every non-NUL literal
+byte, escapes, comment boundaries, malformed input, and that rejected input
+leaves existing output unchanged. Native test programs run
 with their source removed and an empty executable search path. `make sanitize`
 also runs this suite using the sanitized C host and builds the generated native
 programs with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 The next stages are:
 
-1. Add a real lexer and native string literals, then quotations and named
-   definitions, retaining direct compiled calls and shared semantics.
+1. Add quotations and named definitions, retaining direct compiled calls and
+   shared semantics; improve lexer diagnostics and large-literal efficiency.
 2. Add the collection, control-flow, and file primitives used by `compile.ktn`.
 3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
    native compiler to rebuild its own source.

@@ -75,6 +75,67 @@ class NativeTests(unittest.TestCase):
         self.check_program((ROOT / 'examples' / 'native-sum.ktn').read_bytes(), ['10', '-3'])
         self.check_program(' // no instructions')
 
+    def test_string_literals_and_lexer(self):
+        self.check_program(r'"" byte-length say "hello // world"say '
+                           r'"\"\\\n\r\t" print "123"parse-int say '
+                           r'"cat""cat"= say "cat""dog"!= say '
+                           r'1"two"say say "{}"say')
+        self.check_program(b'\v\f"line one\nline two\r\n"say\v\f'
+                           b'// "unterminated ignored \\q\n"ok"say// EOF')
+        # Every supported byte survives C source generation, including bytes that
+        # are not UTF-8, control bytes, and C's quote/backslash/trigraph syntax.
+        data = bytes(range(1, 256)) + b'??/??=\\x123";exit(7);//'
+        literal = b'"' + data.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
+        self.check_program(literal + b'dup print byte-length say')
+        self.check_program(' ' * 5000 + '42 say' + '// trailing comment' * 300)
+        self.check_program((ROOT / 'examples' / 'native-greeting.ktn').read_bytes(), ['Linc'])
+        self.check_program('"before"say "error %s // literal"fail',
+                           status=1, diagnostic='error %s // literal')
+
+    def test_malformed_strings_preserve_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.ktn'
+            output = Path(directory) / 'output.c'
+            for program, diagnostic in [
+                (b'42 say "missing end', b'unterminated string'),
+                (b'"trailing\\', b'unterminated string'),
+                (b'"bad\\q"', b'unknown string escape'),
+                (b'"bad\\0"', b'unknown string escape'),
+                (b'"bad\\x41"', b'unknown string escape'),
+            ]:
+                with self.subTest(program=program):
+                    source.write_bytes(program)
+                    for host in HOSTS:
+                        output.write_bytes(b'keep this')
+                        result = subprocess.run([host, COMPILER, str(source), str(output)],
+                                                capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(diagnostic, result.stderr)
+                        self.assertEqual(result.stdout, b'')
+                        self.assertEqual(output.read_bytes(), b'keep this')
+                        interpreted = subprocess.run([host, str(source)],
+                                                     capture_output=True, timeout=10)
+                        self.assertEqual(interpreted.returncode, 1)
+                        self.assertIn(diagnostic, interpreted.stderr)
+                        self.assertEqual(interpreted.stdout, b'')
+
+    def test_compiler_token_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.ktn'
+            output = Path(directory) / 'output.c'
+            for count in (4000, 4001):
+                source.write_text('"" ' * count)
+                for host in HOSTS:
+                    output.write_bytes(b'keep this')
+                    result = subprocess.run([host, COMPILER, str(source), str(output)],
+                                            capture_output=True, timeout=10)
+                    self.assertEqual(result.returncode, int(count > 4000), result.stderr)
+                    if count > 4000:
+                        self.assertIn(b'native compiler exceeds 4000 token limit', result.stderr)
+                        self.assertEqual(output.read_bytes(), b'keep this')
+                    else:
+                        self.assertEqual(output.read_bytes().count(b'n_tick();'), count)
+
     def test_generated_native_arithmetic(self):
         rng = random.Random(82)
         pieces = []
@@ -104,7 +165,7 @@ class NativeTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
-            for program in ['unknown', '"text" say', '{ 42 } call', 'define x { 1 } x',
+            for program in ['unknown', '{ 42 } call', 'define x { 1 } x',
                             '9223372036854775808', '1;system(0)', '0 pack']:
                 source.write_text(program)
                 for host in HOSTS:
