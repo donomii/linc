@@ -14,13 +14,12 @@ the standard library with no third-party crates and does not invoke the C
 interpreter. Both run the same examples and conformance tests; new language
 features should be implemented and tested in both together.
 
-A third track, [`native/compile.ktn`](native/compile.ktn), is a compiler written
-in Linc that emits C for native compilation. Its first bootstrap subset produces
-standalone executables with scalars, strings, arrays, quotations, definitions,
-control flow, and file I/O. Its own source still exceeds the host execution
-budget, so it **cannot yet compile itself**. See
-[the native bootstrap guide](native/README.md) for the supported vocabulary and
-the path to genuine self-hosting.
+A third track, [`native/compile.ktn`](native/compile.ktn), is a **self-hosting
+compiler with a C backend**, written in Linc. It produces standalone executables
+with scalars, strings, arrays, quotations, definitions, control flow, and file
+I/O. `make bootstrap` builds a native compiler, has it rebuild its own source,
+and checks successive stages and conformance. See
+[the native bootstrap guide](native/README.md) for the exact checks and limits.
 
 This is a proof of concept toward a useful new version of Kitten. It is **not
 source-compatible with upstream Kitten**: this first milestone uses postfix
@@ -160,6 +159,8 @@ changes them.
 | `format-int` | `integer -- string`; format a signed decimal integer |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
+| `byte-find-any` | `string byte-set start -- index`; find a byte in the set, or `-1` |
+| `byte-skip-any` | `string byte-set start -- index`; skip a run of bytes in the set |
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `split` | `string delimiter -- array`; split at exact nonempty byte sequences |
@@ -331,6 +332,32 @@ do not decode or validate UTF-8: each byte is returned as an unsigned integer.
 `./kitten examples/bytes.ktn Cat` demonstrates iterating over an argument's bytes.
 The current NUL-terminated representation scans the string to determine its
 length for either operation; repeated indexing is not yet optimized.
+
+`byte-find-any` searches forward from `start` for the first byte present anywhere
+in the supplied byte-set string. It returns that byte's absolute zero-based
+index, or `-1` if no byte matches. `byte-skip-any` instead skips the consecutive
+run of matching bytes beginning at `start`, returning the first nonmatching
+index or the string length when the run reaches the end.
+
+```kitten
+"alpha,beta;gamma" ",;" 0 byte-find-any say   // 5
+"  cat" " " 0 byte-skip-any say              // 2
+```
+
+Both consume two strings and an integer. `start` must satisfy
+`0 <= start <= byte-length`; negative or oversized starts are errors. At the
+end of the input, find returns `-1` and skip returns the input length. With an
+empty byte set, find returns `-1` and skip returns `start`. Repeated set bytes
+and set order have no effect. These operations match individual bytes, not
+substrings, regular expressions, or Unicode characters. UTF-8 may be matched in
+the middle of a character. Inputs remain unchanged; neither operation allocates
+an output string or array. Both use a fixed byte-membership table and consume
+one execution step, like the existing string primitives.
+
+`examples/scan-fields.ktn` prints nonempty fields separated by any space, tab,
+CR, or LF byte. It runs under both interpreters and the native compiler. The
+compiler itself uses the scans to skip whitespace/comments and locate word
+boundaries without an interpreted loop for each source byte.
 
 `byte-slice` copies `count` bytes starting at the zero-based byte offset `start`
 into a new immutable string. Both integers must be nonnegative, `start` may be
@@ -562,7 +589,9 @@ make test         # shared suite against both interpreters, plus differential te
 make test-c       # C only
 make test-rust    # Rust only
 make test-parity  # compare C and Rust on deterministic generated programs
-make test-native  # compile via both hosts, build C output, compare native execution
+make test-native  # compiler conformance through C and Rust hosts
+make test-bootstrap # rebuild compiler twice, then run native conformance
+make bootstrap    # validate bootstrap and save build/linc-compiler
 make sanitize     # C interpreter and native programs with ASan and UBSan
 rustfmt --check --edition 2021 kitten.rs
 ```
@@ -572,7 +601,8 @@ combinators, recursion, CLI input, diagnostics, resource limits, and checked
 arithmetic against an independent Python integer oracle. The differential suite
 compares exit status, stdout, stderr, and file effects on generated stack
 programs, combinators, parsing errors, and byte-oriented I/O. CI runs both
-implementations, the parity/native suites, Rust formatting, and C sanitizers. Tests use
+implementations, the parity/native suites, repeated compiler bootstrap, Rust
+formatting, and C sanitizers. Tests use
 only Python's standard library.
 
 ## Next milestones
@@ -584,8 +614,8 @@ only Python's standard library.
 5. Add modules and a standard vocabulary written in the language.
 6. Add a small POSIX networking layer with explicit resource lifetime and tests
    against local loopback servers.
-7. Extend the Linc-written native compiler's subset until it can rebuild itself;
-   validate successive bootstrap stages and retain interpreter conformance.
+7. Expand the self-hosted compiler's resource headroom and improve source
+   diagnostics while retaining repeated bootstrap and interpreter conformance.
 8. Revisit direct machine-code generation after semantics stabilize.
 
 Medium-sized, coherent increments are welcome, with shared tests and working

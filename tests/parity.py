@@ -74,6 +74,15 @@ class ParityTests(unittest.TestCase):
         self.same(b'"\x80\xff" dup byte-length say print')
         self.same('0 arg byte-length say 0 arg print', [b'\x80\xff'])
 
+    def test_byte_set_scans(self):
+        rng = random.Random(529)
+        for _ in range(100):
+            text = bytes(rng.randrange(1, 256) for _ in range(rng.randrange(30)))
+            members = bytes(rng.randrange(1, 256) for _ in range(rng.randrange(20)))
+            start = rng.randrange(-1, len(text) + 2)
+            for word in ('byte-find-any', 'byte-skip-any'):
+                self.same(f'0 arg 1 arg {start} {word} say', [text, members])
+
     def test_file_effects(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'source.bin'

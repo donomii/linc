@@ -142,7 +142,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map", "filter",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
-    "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
+    "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
     "pack", "array-length", "array-at", "fail", NULL
 };
@@ -542,6 +542,19 @@ static void run_word(const char *name, unsigned depth) {
         if (index < 0 || (uint64_t)index >= strlen(text))
             fail("byte index out of range");
         push((Value){.type = INTEGER, .as.integer = (unsigned char)text[index]});
+    } else if (!strcmp(name, "byte-find-any") || !strcmp(name, "byte-skip-any")) {
+        int64_t start = pop_type(INTEGER).as.integer;
+        const unsigned char *set = (const unsigned char *)pop_type(STRING).as.string;
+        const unsigned char *text = (const unsigned char *)pop_type(STRING).as.string;
+        size_t length = strlen((const char *)text);
+        if (start < 0 || (uint64_t)start > length) fail("byte scan start out of range");
+        if (length > INT64_MAX) fail("string length out of range");
+        bool members[256] = {false}, skip = !strcmp(name, "byte-skip-any");
+        for (; *set; ++set) members[*set] = true;
+        size_t index = (size_t)start;
+        while (index < length && members[text[index]] == skip) ++index;
+        int64_t result = !skip && index == length ? -1 : (int64_t)index;
+        push((Value){.type = INTEGER, .as.integer = result});
     } else if (!strcmp(name, "byte-slice")) {
         int64_t count = pop_type(INTEGER).as.integer;
         int64_t start = pop_type(INTEGER).as.integer;

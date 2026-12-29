@@ -16,7 +16,7 @@ const DEPTH_LIMIT: usize = 256;
 const STEP_LIMIT: usize = 1_000_000;
 const BUILTINS: &str = "dup drop swap over rot pack array-length array-at each map filter \
     call dip if times while + - * / % = != < <= > >= not and or \
-    arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice \
+    arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join read-file try-read-file write-file try-write-file \
     append-file try-append-file fail say print .s";
 
@@ -510,6 +510,32 @@ impl Runtime {
                     return self.fail("byte index out of range");
                 }
                 self.push(Value::Integer(text[i as usize] as i64))?;
+            }
+            b"byte-find-any" | b"byte-skip-any" => {
+                let start = self.int()?;
+                let set = self.text()?;
+                let text = self.text()?;
+                if start < 0 || start as u64 > text.len() as u64 {
+                    return self.fail("byte scan start out of range");
+                }
+                if text.len() as u64 > i64::MAX as u64 {
+                    return self.fail("string length out of range");
+                }
+                let mut members = [false; 256];
+                for byte in set.iter() {
+                    members[*byte as usize] = true;
+                }
+                let skip = name == b"byte-skip-any";
+                let mut index = start as usize;
+                while index < text.len() && members[text[index] as usize] == skip {
+                    index += 1;
+                }
+                let result = if !skip && index == text.len() {
+                    -1
+                } else {
+                    index as i64
+                };
+                self.push(Value::Integer(result))?;
             }
             b"byte-slice" => {
                 let count = self.int()?;

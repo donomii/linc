@@ -1,0 +1,18 @@
+// Print nonempty fields separated by any space, tab, CR, or LF byte.
+// Run: ./kitten examples/scan-fields.ktn "  alpha beta  "
+// Native: make native NATIVE_SOURCE=examples/scan-fields.ktn NATIVE_OUTPUT=build/fields
+define delimiters { " \t\r\n" }
+define emit-field {
+    // [text start end] --
+    dup 0 array-at over 1 array-at
+    rot dup 2 array-at swap 1 array-at - byte-slice say
+}
+0 arg 0
+{
+    over delimiters rot byte-skip-any
+    over byte-length over >
+} {
+    over over delimiters swap byte-find-any
+    dup -1 = { drop over byte-length } { } if
+    3 pack dup emit-field dup 0 array-at swap 2 array-at
+} while drop drop

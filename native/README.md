@@ -5,11 +5,13 @@ translate a supported Linc program into C. A C11 compiler then produces a native
 executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
-This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Named definitions, strings, collections, file operations,
-quotations, all existing combinators, and a byte-oriented lexer are supported.
-Compiling its own source still exceeds the interpreter host's 1,000,000-step
-budget. No successful compiler bootstrap is claimed.
+The compiler **self-hosts through its C backend**: a compiled native executable
+can compile this same Linc source, and successive native stages emit identical
+C. `make bootstrap` repeats this check and runs native conformance through the
+rebuilt compiler. This is not direct machine-code generation: a C11 compiler and
+the small C runtime header remain part of the toolchain. The compiler executable
+itself does not invoke either interpreter. Language and resource limitations
+below still apply.
 
 ## Build and run
 
@@ -40,6 +42,39 @@ The executable needs neither interpreter, its source file, nor the runtime heade
 when running. It uses the system C runtime. Its command-line arguments are
 program data; it has no interpreter options such as `-e` or `--help`.
 
+## Repeatable self-hosting bootstrap
+
+```sh
+make bootstrap
+./build/linc-compiler examples/factorial.ktn build/factorial.c
+cc -std=c11 -O2 -Inative build/factorial.c -o build/factorial
+./build/factorial
+```
+
+`make bootstrap` saves the validated native compiler as `build/linc-compiler`.
+`make test-bootstrap` performs the same checks in a temporary directory without
+saving an executable. Both use `tests/bootstrap.py`:
+
+1. Run `compile.ktn` on its own source under the independent C and Rust hosts;
+   require byte-identical generated C.
+2. Compile that C to native stage 1, then use stage 1 to translate `compile.ktn`
+   again. Require its generated C to match the interpreter-hosted output.
+3. Compile the rebuilt C to native stage 2, then use stage 2 to rebuild once more.
+   Require all three generated C stages to be identical.
+4. Run the complete native conformance suite with stage 2 as an additional
+   compiler. Require C-hosted, Rust-hosted, and native-compiled compilation to
+   emit identical C, and compare program behavior against both interpreters.
+   Rejected-input/output-preservation checks also run through stage 2.
+
+Native compiler invocations run with an empty executable search path. Initial
+builds require both interpreters for cross-checking; the resulting executable
+only needs an input Linc file and an output C filename. Executable bytes are not
+compared, since C toolchains can embed paths and other build-specific details.
+The default `make test` includes this bootstrap and conformance check. Sanitizer
+runs instrument the C host, both native compiler stages, and their generated
+programs. Bootstrap uses the normal 1,000,000-step and 128 MiB arena budgets;
+there are no special exemptions for the compiler.
+
 ## Supported subset
 
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
@@ -49,7 +84,7 @@ program data; it has no interpreter options such as `-e` or `--help`.
 - Top-level `define name { ... }`, including forward calls and recursion.
 - `+ - * / % < <= > >= = != not and or`.
 - `arg-count arg parse-int try-parse-int format-int`.
-- `byte-length byte-at byte-slice concat`.
+- `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `pack array-length array-at split join`.
 - `read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `print say .s fail`.
@@ -129,6 +164,14 @@ make native NATIVE_SOURCE=examples/factorial.ktn NATIVE_OUTPUT=build/factorial
 make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
 ./build/report first.txt second.txt
 ```
+
+`byte-find-any` searches for a member of a byte set, returning its absolute
+index or `-1`; `byte-skip-any` skips consecutive members and returns the first
+nonmember index or the input length. Both validate `0 <= start <= length`,
+operate on raw bytes, preserve their inputs, and use fixed scratch storage.
+Empty sets, end positions, and type errors agree with both interpreters. The
+lexer uses these primitives to scan whitespace, comments, and word boundaries
+without spending language execution steps on every individual source byte.
 
 `byte-at` reads an unsigned byte (0–255), `byte-slice` copies an exact byte range,
 `concat` creates a string from two strings, and `format-int` formats the full
@@ -239,10 +282,11 @@ so exact allocation exhaustion points can differ. Diagnostics currently report
 an executed-instruction index, not source lines and columns; error wording may be less detailed than the
 interpreters. No static stack-effect inference is claimed.
 
-## Validation and next bootstrap stages
+## Validation and remaining work
 
 `make test-native` runs this compiler through both the C and Rust hosts and
-requires identical generated C. It compiles that output with warnings treated
+requires identical generated C. The default `make test` uses `make test-bootstrap`
+to add the rebuilt native compiler to these same checks. It compiles that output with warnings treated
 as errors, then compares native exit status, output, and error categories with
 the interpreters. It also checks generated arithmetic, every non-NUL literal
 byte, escapes, comment boundaries, malformed input, and that rejected input
@@ -253,7 +297,9 @@ unsupported equality, empty fields, byte delimiters, and element/size limits.
 File tests run each implementation in a separate temporary directory and compare
 resulting bytes as well as status and output. They cover same-path copies,
 recoverable failures, type checks before truncation, size/NUL rejection, and
-handle closure under a low descriptor limit. Buffered-write checks use `/dev/full`
+handle closure under a low descriptor limit. Byte-set scans are checked against
+raw-byte inputs, empty sets, bounds/type errors, large inputs without retained
+scan allocations, and long whitespace/comment runs in compiler input. Buffered-write checks use `/dev/full`
 when available; descriptor-limit checks require Unix, as does the Rust host.
 Quotation checks cover nested/first-class values, branch and loop behavior,
 map/filter stack isolation, malformed braces, nesting/call/step limits, retained
@@ -265,15 +311,12 @@ search path. `make sanitize` also runs this suite using the sanitized C host
 and builds the generated native programs with AddressSanitizer and
 UndefinedBehaviorSanitizer.
 
-The next stages are:
-
-1. Improve compiler efficiency so its full source fits the documented host
-   resource budgets; execution steps currently block a complete bootstrap.
-2. Improve input-source diagnostics and large-literal efficiency.
-3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
-   native compiler to rebuild its own source.
-4. Require successive native compiler stages to emit identical C and pass the
-   shared supported-subset tests before declaring self-hosting complete.
+Remaining work includes improving compiler resource headroom, input-source
+locations in diagnostics, and large-literal encoding. The current compiler can
+rebuild itself but is still a bounded prototype: it is not a full upstream
+Kitten implementation, and it has no static stack-effect inference, modules,
+streaming I/O, or networking. New language features must preserve the repeatable
+bootstrap and the independent interpreter comparisons.
 
 The C backend is a deliberate portable first target. Direct machine-code
 generation can be considered later; it is not required to eliminate the

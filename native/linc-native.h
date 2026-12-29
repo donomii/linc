@@ -186,6 +186,20 @@ static inline void n_byte_at(void) {
         n_fail("byte index out of range");
     n_push_i((unsigned char)text[index]);
 }
+/* Byte-set scans use fixed scratch storage and borrow both strings. */
+static inline void n_byte_scan(bool skip) {
+    int64_t start = n_pop(N_INTEGER).as.integer;
+    const unsigned char *set = (const unsigned char *)n_pop(N_STRING).as.string;
+    const unsigned char *text = (const unsigned char *)n_pop(N_STRING).as.string;
+    size_t length = strlen((const char *)text);
+    if (start < 0 || (uint64_t)start > length) n_fail("byte scan start out of range");
+    if (length > INT64_MAX) n_fail("string length out of range");
+    bool members[256] = {false};
+    for (; *set; ++set) members[*set] = true;
+    size_t index = (size_t)start;
+    while (index < length && members[text[index]] == skip) ++index;
+    n_push_i(!skip && index == length ? -1 : (int64_t)index);
+}
 static inline void n_byte_slice(void) {
     int64_t count = n_pop(N_INTEGER).as.integer;
     int64_t start = n_pop(N_INTEGER).as.integer;

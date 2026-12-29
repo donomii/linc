@@ -1,7 +1,7 @@
 // Linc bootstrap compiler, written in Linc. SPDX-License-Identifier: MIT
 // Usage: kitten[-rs] native/compile.ktn input.ktn output.c
-// Native definitions and quotations are supported. Compiling this source still
-// exceeds the host execution budget; this is not yet a self-hosted compiler.
+// This compiler can compile its own source through the C backend.
+// make bootstrap checks repeated rebuilds and native conformance.
 
 // Group by byte length to keep common-token lookup within the host step budget.
 define compile-word-3 {
@@ -139,9 +139,13 @@ define compile-word-12 {
     } if
 }
 define compile-word-13 {
+    dup "byte-find-any" = { drop "n_byte_scan(false);" } {
+    dup "byte-skip-any" = { drop "n_byte_scan(true);" } {
     dup "try-parse-int" = { drop "n_parse_int(true);" } {
     dup "try-read-file" = { drop "n_read_file(true);" } {
     drop false
+    } if
+    } if
     } if
     } if
 }
@@ -206,37 +210,29 @@ define compile-token {
 // Lexer cursors are (source byte-index). These helpers leave the cursor in place.
 define at-end { over byte-length over <= }
 define peek-byte { over over byte-at }
-define whitespace { dup 32 = swap dup 9 >= swap 13 <= and or }
 define starts-comment {
     peek-byte 47 = {
         over byte-length over - 2 >=
         { over over 2 byte-slice "//" = } { false } if
     } { false } if
 }
+// Byte-set scans preserve raw bytes and avoid one interpreted loop per byte.
+define end-or-length { dup -1 = { drop dup byte-length } { } if }
 define skip-junk {
     {
-        at-end { false }
-        { peek-byte whitespace { true } { starts-comment } if } if
+        over " \t\r\n" rot byte-skip-any
+        at-end { false } { starts-comment } if
     } {
-        peek-byte whitespace { 1 + } {
-            2 +
-            { at-end { false } { peek-byte 10 != } if } { 1 + } while
-        } if
+        over "\n" rot byte-find-any end-or-length
     } while
 }
-define word-end {
-    at-end { true } {
-        // Digits, letters, and intervening punctuation cannot delimit a word.
-        peek-byte dup 48 >= swap 122 <= and { false } {
-            peek-byte dup whitespace { drop true } {
-                dup 34 = { drop true } {
-                    dup 123 = { drop true } {
-                        125 = { true } { starts-comment } if
-                    } if
-                } if
-            } if
+define scan-word-end {
+    {
+        over " \t\r\n\"{}/" rot byte-find-any end-or-length
+        at-end { false } {
+            peek-byte 47 = { starts-comment not } { false } if
         } if
-    } if
+    } { 1 + } while
 }
 // A temporary [source end start] record keeps slicing separate from scanning.
 define word-text {
@@ -245,7 +241,7 @@ define word-text {
 }
 // source index -- source next-index token
 define read-word {
-    dup { { word-end not } { 1 + } while } dip
+    dup { scan-word-end } dip
     3 pack dup 0 array-at over 1 array-at rot word-text
 }
 define escaped-byte {

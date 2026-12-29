@@ -30,6 +30,57 @@ class LanguageTests(unittest.TestCase):
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
 
+    def test_byte_set_scans(self):
+        self.ok('"abc,def" ",;" 0 byte-find-any say '
+                '"abc,def" ",;" 4 byte-find-any say '
+                '"  cat" " " 0 byte-skip-any say '
+                '"aaa" "a" 1 byte-skip-any say '
+                '"cat" "" 1 byte-skip-any say '
+                '"cat" "" 0 byte-find-any say '
+                '"" "x" 0 byte-find-any say "" "x" 0 byte-skip-any say',
+                '3\n-1\n2\n3\n1\n-1\n-1\n0\n')
+        rng = random.Random(629)
+        cases = [(bytes(range(1, 256)), bytes([byte]), byte - 1) for byte in range(1, 256)]
+        cases += [(b'', b'', 0), (b'abc', b'cccaaac', 0), ('猫x'.encode(), b'\x8c', 0)]
+        for _ in range(80):
+            text = bytes(rng.randrange(1, 256) for _ in range(rng.randrange(60)))
+            members = bytes(rng.randrange(1, 256) for _ in range(rng.randrange(40)))
+            cases.append((text, members, rng.randrange(len(text) + 1)))
+        for text, members, start in cases:
+            expected_find = next((i for i in range(start, len(text)) if text[i] in members), -1)
+            expected_skip = next((i for i in range(start, len(text)) if text[i] not in members), len(text))
+            source = f'0 arg 1 arg {start} byte-find-any say 0 arg 1 arg {start} byte-skip-any say'
+            result = subprocess.run([BINARY, '-e', source, text, members],
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, f'{expected_find}\n{expected_skip}\n'.encode())
+            self.assertEqual(result.stderr, b'')
+
+    def test_byte_set_scan_errors(self):
+        for word in ('byte-find-any', 'byte-skip-any'):
+            for operands, error in [('"abc" "a" -1', 'byte scan start out of range'),
+                                    ('"abc" "a" 4', 'byte scan start out of range'),
+                                    ('"" "" 1', 'byte scan start out of range'),
+                                    ('"abc" "a" 9223372036854775807', 'byte scan start out of range'),
+                                    ('"abc" "a" true', 'expected integer'),
+                                    ('"abc" false 0', 'expected string'),
+                                    ('{} "a" 0', 'expected string'),
+                                    ('"a" 0', 'stack underflow'), ('', 'stack underflow')]:
+                self.bad(f'{operands} {word}', error)
+            self.bad(f'define {word} {{}}', 'invalid or reserved')
+
+    def test_byte_set_scan_large_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'text'
+            path.write_bytes(b'a' * (1024 * 1024))
+            source = ('0 arg read-file 130 {dup "z" 0 byte-find-any -1 = '
+                      '{ } {"bad find" fail} if dup "a" 0 byte-skip-any 1048576 = '
+                      '{ } {"bad skip" fail} if} times byte-length say')
+            result = run(args=['-e', source, str(path)])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, '1048576\n')
+            self.assertEqual(result.stderr, '')
+
     def test_literals_and_comments(self):
         self.ok('42 say -7 say +2 say true say false say // comment\n',
                 '42\n-7\n2\ntrue\nfalse\n')

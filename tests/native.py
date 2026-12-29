@@ -16,6 +16,15 @@ CC = shlex.split(sys.argv[3])
 NATIVE_FLAGS = shlex.split(os.environ.get('LINC_NATIVE_CFLAGS', ''))
 del sys.argv[1:4]
 COMPILER = str(ROOT / 'native' / 'compile.ktn')
+NATIVE_COMPILER = os.environ.get('LINC_NATIVE_COMPILER')
+COMPILER_HOSTS = HOSTS + ([str(Path(NATIVE_COMPILER).resolve())] if NATIVE_COMPILER else [])
+
+
+def compile_source(host, source, output):
+    command = [host, COMPILER] if host in HOSTS else [host]
+    env = None if host in HOSTS else dict(os.environ, PATH='')
+    return subprocess.run([*command, str(source), str(output)],
+                          env=env, capture_output=True, timeout=10)
 
 
 class NativeTests(unittest.TestCase):
@@ -43,17 +52,18 @@ class NativeTests(unittest.TestCase):
                     path = run_dir / name
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_bytes(contents)
-            for host, run_dir in zip(HOSTS, run_dirs):
-                result = subprocess.run([host, COMPILER, str(program), str(generated)],
-                                        capture_output=True, timeout=10)
+            for host in COMPILER_HOSTS:
+                result = compile_source(host, program, generated)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, b'')
                 self.assertEqual(result.stderr, b'')
                 generated_bytes.append(generated.read_bytes())
+            for host, run_dir in zip(HOSTS, run_dirs):
                 interpreted.append(subprocess.run([host, str(program), *args],
                                                    cwd=run_dir, capture_output=True, timeout=10,
                                                    **runtime_options))
-            self.assertEqual(generated_bytes[0], generated_bytes[1])
+            for output in generated_bytes[1:]:
+                self.assertEqual(generated_bytes[0], output)
             build = subprocess.run([*CC, '-std=c11', '-O2', '-Wall', '-Wextra',
                                     '-Wpedantic', '-Werror', *NATIVE_FLAGS, '-I', str(ROOT / 'native'),
                                     str(generated), '-o', str(executable)],
@@ -270,6 +280,7 @@ class NativeTests(unittest.TestCase):
             ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'try-append-file',
+                     'byte-find-any', 'byte-skip-any',
                      '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
@@ -277,19 +288,48 @@ class NativeTests(unittest.TestCase):
             for program, diagnostic in cases:
                 with self.subTest(program=program):
                     source.write_text('"must not execute" say ' + program)
-                    for host in HOSTS:
+                    for host in COMPILER_HOSTS:
                         output.write_bytes(b'keep this')
-                        result = subprocess.run([host, COMPILER, str(source), str(output)],
-                                                capture_output=True, timeout=10)
+                        result = compile_source(host, source, output)
                         self.assertEqual(result.returncode, 1, result.stderr)
                         self.assertIn(diagnostic.encode(), result.stderr)
                         self.assertEqual(result.stdout, b'')
                         self.assertEqual(output.read_bytes(), b'keep this')
-                        interpreted = subprocess.run([host, str(source)],
-                                                     capture_output=True, timeout=10)
-                        self.assertEqual(interpreted.returncode, 1, interpreted.stderr)
-                        self.assertIn(diagnostic.encode(), interpreted.stderr)
-                        self.assertEqual(interpreted.stdout, b'')
+                        if host in HOSTS:
+                            interpreted = subprocess.run([host, str(source)],
+                                                         capture_output=True, timeout=10)
+                            self.assertEqual(interpreted.returncode, 1, interpreted.stderr)
+                            self.assertIn(diagnostic.encode(), interpreted.stderr)
+                            self.assertEqual(interpreted.stdout, b'')
+
+    def test_native_byte_set_scans(self):
+        data = bytes(range(1, 256))
+        for members in (b'', data, data[::2], b'\x80\xff\x80'):
+            source = ' '.join(f'0 arg 1 arg {start} {word} say'
+                              for start in (0, 1, 126, 127, 128, 253, 254, 255)
+                              for word in ('byte-find-any', 'byte-skip-any'))
+            self.check_program(source, [data, members])
+        self.check_program('"" "" 0 byte-find-any say "" "" 0 byte-skip-any say '
+                           '"  cat" " " 0 byte-skip-any say '
+                           '"a,b;c" ",;" 0 byte-find-any say')
+        for word in ('byte-find-any', 'byte-skip-any'):
+            for operands, error in [('"abc" "a" -1', 'byte scan start out of range'),
+                                    ('"abc" "a" 4', 'byte scan start out of range'),
+                                    ('"" "" 1', 'byte scan start out of range'),
+                                    ('"abc" "a" true', 'expected integer'),
+                                    ('"abc" false 0', 'expected string'),
+                                    ('{} "a" 0', 'expected string'),
+                                    ('"a" 0', 'stack underflow')]:
+                self.check_program(f'{operands} {word}', status=1, diagnostic=error)
+        self.check_program('"text" read-file 130 {dup "z" 0 byte-find-any drop '
+                           'dup "a" 0 byte-skip-any drop} times byte-length say',
+                           files={'text': b'a' * (1024 * 1024)})
+        self.check_program((ROOT / 'examples' / 'scan-fields.ktn').read_bytes(),
+                           ['  alpha\tbeta\r\ngamma  '])
+        # Large comments and whitespace no longer exhaust the compiler budget.
+        self.check_program((' \t\v\f' * 10000) + '// ' + ('comment ' * 10000) +
+                           '\n8 2 / dup say// adjacent\n2 / say')
+        self.check_program('"// braces {}"say// no final newline')
 
     def test_native_string_operations(self):
         self.check_program('"" "" concat byte-length say '
@@ -519,19 +559,19 @@ class NativeTests(unittest.TestCase):
             ]:
                 with self.subTest(program=program):
                     source.write_bytes(program)
-                    for host in HOSTS:
+                    for host in COMPILER_HOSTS:
                         output.write_bytes(b'keep this')
-                        result = subprocess.run([host, COMPILER, str(source), str(output)],
-                                                capture_output=True, timeout=10)
+                        result = compile_source(host, source, output)
                         self.assertEqual(result.returncode, 1, result.stderr)
                         self.assertIn(diagnostic, result.stderr)
                         self.assertEqual(result.stdout, b'')
                         self.assertEqual(output.read_bytes(), b'keep this')
-                        interpreted = subprocess.run([host, str(source)],
-                                                     capture_output=True, timeout=10)
-                        self.assertEqual(interpreted.returncode, 1)
-                        self.assertIn(diagnostic, interpreted.stderr)
-                        self.assertEqual(interpreted.stdout, b'')
+                        if host in HOSTS:
+                            interpreted = subprocess.run([host, str(source)],
+                                                         capture_output=True, timeout=10)
+                            self.assertEqual(interpreted.returncode, 1)
+                            self.assertIn(diagnostic, interpreted.stderr)
+                            self.assertEqual(interpreted.stdout, b'')
 
     def test_compiler_token_limit(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -539,10 +579,9 @@ class NativeTests(unittest.TestCase):
             output = Path(directory) / 'output.c'
             for count in (4000, 4001):
                 source.write_text('"" ' * count)
-                for host in HOSTS:
+                for host in COMPILER_HOSTS:
                     output.write_bytes(b'keep this')
-                    result = subprocess.run([host, COMPILER, str(source), str(output)],
-                                            capture_output=True, timeout=10)
+                    result = compile_source(host, source, output)
                     self.assertEqual(result.returncode, int(count > 4000), result.stderr)
                     if count > 4000:
                         self.assertIn(b'native compiler exceeds 4000 token limit', result.stderr)
@@ -582,23 +621,14 @@ class NativeTests(unittest.TestCase):
             for program in ['unknown', '{unknown} drop', 'define x {missing} x',
                             '9223372036854775808', '1;system(0)']:
                 source.write_text(program)
-                for host in HOSTS:
+                for host in COMPILER_HOSTS:
                     output.write_bytes(b'keep this')
-                    result = subprocess.run([host, COMPILER, str(source), str(output)],
-                                            capture_output=True, timeout=10)
+                    result = compile_source(host, source, output)
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn(b'unsupported native token:', result.stderr)
                     self.assertEqual(result.stdout, b'')
                     self.assertEqual(output.read_bytes(), b'keep this')
-            # The language subset now includes definitions, but the compiler's own
-            # source still exceeds the host's execution budget. Preserve output.
-            for host in HOSTS:
-                output.write_bytes(b'keep this')
-                result = subprocess.run([host, COMPILER, COMPILER, str(output)],
-                                        capture_output=True, timeout=10)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(b'execution step limit exceeded', result.stderr)
-                self.assertEqual(output.read_bytes(), b'keep this')
+
 
 
 if __name__ == '__main__':
