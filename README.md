@@ -132,6 +132,7 @@ changes them.
 | `arg` | `index -- string`; retrieve a program argument (zero-based) |
 | `parse-int` | `string -- integer`; parse a complete signed decimal integer |
 | `try-parse-int` | `string -- integer boolean`; parse, or return `0 false` |
+| `format-int` | `integer -- string`; format a signed decimal integer |
 | `byte-length` | `string -- integer`; count bytes in a string |
 | `byte-at` | `string index -- integer`; read a byte (zero-based, result 0–255) |
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
@@ -152,6 +153,25 @@ errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:
 integers are not implicitly truthy. String equality compares bytes. Comparing
 two quotations or two arrays is an error; they print as `<quotation>` and
 `<array>`, respectively.
+
+`format-int` converts any signed 64-bit integer to a new immutable decimal
+string. It uses a minus sign only for negative values, no leading zeroes (except
+`"0"` for zero), and no whitespace or newline. It supports the full integer
+range, including `-9223372036854775808`. The result can be parsed back with
+`parse-int`, joined with other strings, or written to a file. Non-integers are
+errors; this word does not implicitly convert booleans or other values.
+
+```kitten
+6 7 * format-int " is the answer" concat say
+-2 0 42 3 pack { format-int } map "," join say   // -2,0,42
+```
+
+Formatted strings use arena storage until exit. Run
+`./kitten examples/save-sum.ktn total.txt 10 -3 +5` to write `12` followed by
+a newline to `total.txt`. With only an output path, the example writes zero.
+It finishes parsing and summing before opening the destination, so invalid
+integers and arithmetic overflow leave an existing file unchanged. Writing
+shares `write-file`'s non-atomic create/truncate behavior.
 
 `pack` consumes a nonnegative count and that many values immediately below it.
 Element zero is the bottommost collected value; other stack values remain in

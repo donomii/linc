@@ -1,0 +1,5 @@
+// Add decimal arguments and save the result with a newline.
+// Run: ./kitten examples/save-sum.ktn total.txt 10 -3 +5
+0
+1 arg-count 1 - { dup arg parse-int rot + swap 1 + } times drop
+format-int "\n" concat 0 arg write-file

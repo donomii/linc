@@ -366,6 +366,48 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('<command>:2:1: error: argument index out of range', result.stderr)
 
+    def test_format_int(self):
+        rng = random.Random(1)
+        values = [-(2**63), -(2**63) + 1, -100, -1, 0, 1, 100, 2**63 - 2, 2**63 - 1]
+        values += [rng.randint(-(2**63), 2**63 - 1) for _ in range(100)]
+        # Compare decimal text with Python and independently check parse round-trips.
+        self.ok('\n'.join(f'{value} format-int say' for value in values),
+                ''.join(f'{value}\n' for value in values))
+        self.ok('\n'.join(f'{value} dup format-int parse-int = say' for value in values),
+                'true\n' * len(values))
+        self.ok('99 +00042 format-int dup "!" concat say say say', '42!\n42\n99\n')
+        self.ok('-0 format-int "0" = say', 'true\n')
+        self.ok('-2 0 42 3 pack { format-int } map "," join say', '-2,0,42\n')
+
+    def test_format_int_errors(self):
+        self.bad('format-int', 'stack underflow')
+        for value in ['true', 'false', '"12"', '{}', '0 pack']:
+            with self.subTest(value=value):
+                self.bad(f'{value}\nformat-int', '<stdin>:2:1: error: expected integer')
+        self.bad('define format-int {}', 'invalid or reserved')
+
+    def test_save_sum_example(self):
+        example = str(ROOT / 'examples' / 'save-sum.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'total.txt'
+            for args in [[], ['10', '-3', '+5'], ['-9223372036854775808'],
+                         ['9223372036854775807'], ['0000', '-0']]:
+                with self.subTest(args=args):
+                    path.write_text('old contents')
+                    result = run(args=[example, str(path), *args])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(path.read_bytes(), f'{sum(map(int, args))}\n'.encode())
+            for args, message in [(['1', 'invalid'], 'invalid integer string'),
+                                  (['9223372036854775807', '1'], 'integer overflow')]:
+                path.write_text('keep me')
+                result = run(args=[example, str(path), *args])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(path.read_text(), 'keep me')
+
     def test_parse_int(self):
         for text, expected in [('0', 0), ('-0', 0), ('+0', 0), ('0009', 9),
                                ('+42', 42), ('-42', -42),

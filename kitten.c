@@ -141,7 +141,7 @@ static bool parse_integer(const char *text, int64_t *result) {
 static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
-    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
+    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "pack", "array-length", "array-at", NULL
 };
@@ -544,6 +544,12 @@ static void run_word(const char *name, unsigned depth) {
         if ((uint64_t)count > STRING_LIMIT) fail("byte slice exceeds 1 MiB limit");
         push((Value){.type = STRING,
                      .as.string = copy_text(text + (size_t)start, (size_t)count)});
+    } else if (!strcmp(name, "format-int")) {
+        int64_t value = pop_type(INTEGER).as.integer;
+        char text[21]; /* Sign, 19 decimal digits, and terminating NUL. */
+        int length = snprintf(text, sizeof(text), "%" PRId64, value);
+        if (length < 0 || (size_t)length >= sizeof(text)) fail("cannot format integer");
+        push((Value){.type = STRING, .as.string = copy_text(text, (size_t)length)});
     } else if (!strcmp(name, "parse-int") || !strcmp(name, "try-parse-int")) {
         const char *text = pop_type(STRING).as.string;
         int64_t number = 0;
