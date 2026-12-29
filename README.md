@@ -136,6 +136,7 @@ changes them.
 | `byte-slice` | `string start count -- string`; copy a range of bytes |
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `split` | `string delimiter -- array`; split at exact nonempty byte sequences |
+| `join` | `array separator -- string`; join string elements with a separator |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
 | `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
@@ -274,6 +275,26 @@ or an exceeded limit is a runtime error. The array and copied fields use arena
 storage until exit. Run `./kitten examples/sum-fields.ktn "10,-3,+5"` to print
 `12`. That example requires every field to be a decimal integer accepted by
 `parse-int`; empty fields, whitespace, and quoted fields are rejected.
+
+`join` consumes an array of strings and a separator string, producing a new
+string in array order. The separator appears only between elements. An empty
+array produces an empty string, a single element is copied without a separator,
+and an empty separator concatenates the elements directly. Empty elements are
+preserved. Every element must be a string; there is no implicit conversion.
+The result is limited to 1 MiB, including separators, and uses arena storage.
+Inputs remain unchanged, and all bytes are preserved without text decoding.
+
+```kitten
+"red" "green" "blue" 3 pack ", " join say   // red, green, blue
+"a,,b," "," split "," join say              // a,,b,
+```
+
+`./kitten examples/crlf-to-lf.ktn input.txt output.txt` replaces CRLF pairs with
+LF bytes. It preserves existing LF bytes, lone CR bytes, empty lines, and whether
+the file ends in a newline. It reads and converts the entire input before opening
+the output, so using the same path is supported and conversion errors leave the
+output alone. It shares `read-file`'s 1 MiB and NUL-free restrictions and `split`'s
+4,095-field limit; writing is still non-atomic.
 
 `read-file` consumes a string path and returns the file contents as an immutable
 string. Relative paths resolve against the process's working directory. The file

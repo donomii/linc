@@ -1,0 +1,5 @@
+// Convert CRLF pairs to LF, preserving all other bytes and empty lines.
+// Read and convert before opening the output; same-path conversion is supported.
+// Run: ./kitten examples/crlf-to-lf.ktn input.txt output.txt
+0 arg read-file "\r\n" split "\n" join
+1 arg write-file

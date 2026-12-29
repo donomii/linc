@@ -536,6 +536,69 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(message, result.stderr)
 
+    def test_join(self):
+        cases = [([], b','), ([b''], b','), ([b'one'], b'ignored'),
+                 ([b'', b'a', b'', b'b', b''], b','), ([b'one', b'two'], b''),
+                 (['猫'.encode('utf-8'), b'x'], 'é'.encode('utf-8')),
+                 ([b'\x80', b'\xff'], b'\r\n')]
+        for fields, separator in cases:
+            with self.subTest(fields=fields, separator=separator):
+                source = ' '.join(f'{i} arg' for i in range(len(fields)))
+                source += f' {len(fields)} pack {len(fields)} arg join print'
+                result = subprocess.run([BINARY, '-e', source, *fields, separator],
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, separator.join(fields))
+                self.assertEqual(result.stderr, b'')
+        self.ok('"a" "b" 2 pack dup "," join say { say } each', 'a,b\na\nb\n')
+        for text in ['', 'a,,b,', ',,,', '猫,x']:
+            result = run(args=['-e', '0 arg "," split "," join print', text])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, text)
+
+    def test_join_errors_and_limits(self):
+        for source, message in [
+            ('join', 'stack underflow'), ('"," join', 'stack underflow'),
+            ('"text" "," join', 'expected array'), ('0 pack 1 join', 'expected string'),
+            ('1 1 pack "," join', 'join requires string elements'),
+            ('"x" true 2 pack "," join', 'join requires string elements'),
+            ('{} 1 pack "" join', 'join requires string elements'),
+            ('0 pack 1 pack "" join', 'join requires string elements'),
+            ('define join {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        self.bad('1 1 pack ""\njoin', '<stdin>:2:1: error: join requires string elements')
+        # Exact boundary from an element or from the separator alone.
+        self.ok('"x" 20 { dup concat } times 1 pack "" join byte-length say', '1048576\n')
+        self.ok('"" "" 2 pack "x" 20 { dup concat } times join byte-length say', '1048576\n')
+        self.bad('"x" 20 { dup concat } times dup 2 pack "" join', 'joined string exceeds')
+        self.bad('"" "" "" 3 pack "x" 20 { dup concat } times join', 'joined string exceeds')
+        self.bad('"x" 20 { dup concat } times "" 2 pack "," join', 'joined string exceeds')
+
+    def test_crlf_to_lf_example(self):
+        example = str(ROOT / 'examples' / 'crlf-to-lf.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.txt'
+            target = Path(directory) / 'output.txt'
+            for content in [b'', b'one\r\ntwo', b'\r\n\r\n', b'one\n\rtwo\r\n',
+                            b'\x80\r\n\xff', b'x' * (1024 * 1024)]:
+                for destination in [target, source]:
+                    source.write_bytes(content)
+                    result = run(args=[example, str(source), str(destination)])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, '')
+                    self.assertEqual(result.stderr, '')
+                    self.assertEqual(destination.read_bytes(), content.replace(b'\r\n', b'\n'))
+            for content, message in [(b'bad\x00data', 'NUL byte in file'),
+                                     (b'\r\n' * 4095, 'split exceeds')]:
+                source.write_bytes(content)
+                target.write_bytes(b'keep this')
+                result = run(args=[example, str(source), str(target)])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(target.read_bytes(), b'keep this')
+
     def test_concat(self):
         for left, right in [('', ''), ('', 'cat'), ('cat', ''), ('kit', 'ten'),
                             ('猫', 'é'), ('a\n', '\tb')]:

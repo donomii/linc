@@ -142,7 +142,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int",
-    "byte-length", "byte-at", "byte-slice", "concat", "split", "read-file", "write-file",
+    "byte-length", "byte-at", "byte-slice", "concat", "split", "join", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "pack", "array-length", "array-at", NULL
 };
 static bool builtin(const char *name) {
@@ -467,6 +467,31 @@ static void run_word(const char *name, unsigned depth) {
             if (match) start = match + separator_length;
         }
         push((Value){.type = ARRAY, .as.array = array});
+    } else if (!strcmp(name, "join")) {
+        const char *separator = pop_type(STRING).as.string;
+        Array *array = pop_type(ARRAY).as.array;
+        size_t separator_length = strlen(separator), length = 0;
+        for (size_t i = 0; i < array->length; ++i) {
+            if (array->items[i].type != STRING) fail("join requires string elements");
+            if (i) {
+                if (separator_length > STRING_LIMIT - length) fail("joined string exceeds 1 MiB limit");
+                length += separator_length;
+            }
+            size_t item_length = strlen(array->items[i].as.string);
+            if (item_length > STRING_LIMIT - length) fail("joined string exceeds 1 MiB limit");
+            length += item_length;
+        }
+        char *text = allocate(length + 1), *cursor = text;
+        for (size_t i = 0; i < array->length; ++i) {
+            if (i) {
+                memcpy(cursor, separator, separator_length);
+                cursor += separator_length;
+            }
+            size_t item_length = strlen(array->items[i].as.string);
+            memcpy(cursor, array->items[i].as.string, item_length);
+            cursor += item_length;
+        }
+        push((Value){.type = STRING, .as.string = text});
     } else if (!strcmp(name, "concat")) {
         const char *right = pop_type(STRING).as.string;
         const char *left = pop_type(STRING).as.string;
