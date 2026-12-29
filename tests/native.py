@@ -3,6 +3,7 @@
 import os
 from pathlib import Path
 import random
+import resource
 import shlex
 import subprocess
 import sys
@@ -18,9 +19,15 @@ COMPILER = str(ROOT / 'native' / 'compile.ktn')
 
 
 class NativeTests(unittest.TestCase):
-    def check_program(self, source, args=(), status=0, diagnostic=None):
+    def check_program(self, source, args=(), status=0, diagnostic=None,
+                      files=None, expected_files=None, descriptor_limit=None):
         if isinstance(source, str):
             source = source.encode()
+
+        def limit_descriptors():
+            resource.setrlimit(resource.RLIMIT_NOFILE, (descriptor_limit, descriptor_limit))
+
+        runtime_options = {'preexec_fn': limit_descriptors} if descriptor_limit else {}
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             program = directory / 'source.ktn'
@@ -29,7 +36,14 @@ class NativeTests(unittest.TestCase):
             program.write_bytes(source)
             generated_bytes = []
             interpreted = []
-            for host in HOSTS:
+            run_dirs = [directory / name for name in ('c-run', 'rust-run', 'native-run')]
+            for run_dir in run_dirs:
+                run_dir.mkdir()
+                for name, contents in (files or {}).items():
+                    path = run_dir / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(contents)
+            for host, run_dir in zip(HOSTS, run_dirs):
                 result = subprocess.run([host, COMPILER, str(program), str(generated)],
                                         capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -37,7 +51,8 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(result.stderr, b'')
                 generated_bytes.append(generated.read_bytes())
                 interpreted.append(subprocess.run([host, str(program), *args],
-                                                   capture_output=True, timeout=10))
+                                                   cwd=run_dir, capture_output=True, timeout=10,
+                                                   **runtime_options))
             self.assertEqual(generated_bytes[0], generated_bytes[1])
             build = subprocess.run([*CC, '-std=c11', '-O2', '-Wall', '-Wextra',
                                     '-Wpedantic', '-Werror', *NATIVE_FLAGS, '-I', str(ROOT / 'native'),
@@ -48,8 +63,8 @@ class NativeTests(unittest.TestCase):
             program.unlink()
             generated.unlink()
             env = dict(os.environ, PATH='')
-            native = subprocess.run([str(executable), *args], cwd=directory, env=env,
-                                    capture_output=True, timeout=10)
+            native = subprocess.run([str(executable), *args], cwd=run_dirs[-1], env=env,
+                                    capture_output=True, timeout=10, **runtime_options)
             self.assertEqual(native.returncode, status, native.stderr)
             for result in interpreted:
                 self.assertEqual(result.returncode, status, result.stderr)
@@ -59,6 +74,13 @@ class NativeTests(unittest.TestCase):
                     self.assertIn(diagnostic.encode(), result.stderr)
                 else:
                     self.assertEqual(native.stderr, result.stderr)
+            snapshots = [{str(path.relative_to(run_dir)): path.read_bytes()
+                          for path in run_dir.rglob('*') if path.is_file()}
+                         for run_dir in run_dirs]
+            self.assertEqual(snapshots[0], snapshots[-1])
+            self.assertEqual(snapshots[1], snapshots[-1])
+            if expected_files is not None:
+                self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
 
@@ -227,6 +249,83 @@ class NativeTests(unittest.TestCase):
                            diagnostic='joined string exceeds 1 MiB limit')
         self.check_program(one_mib + '"," split dup array-length say "" join byte-length say')
 
+    def test_native_file_effects(self):
+        files = {'source.bin': b'hello\xff\n', 'target.bin': b'old contents'}
+        self.check_program((ROOT / 'examples' / 'copy.ktn').read_bytes(),
+                           ['source.bin', 'target.bin'], files=files,
+                           expected_files={**files, 'target.bin': files['source.bin']})
+        self.check_program((ROOT / 'examples' / 'copy.ktn').read_bytes(),
+                           ['source.bin', 'source.bin'], files=files, expected_files=files)
+        self.check_program('"empty" read-file byte-length say '
+                           '"source.bin" read-file dup print "copy.bin" write-file '
+                           '"" "target.bin" write-file "created" "new.bin" try-write-file say '
+                           '"+end" "source.bin" append-file "!" "source.bin" try-append-file say '
+                           '"" "new-empty" append-file', files={**files, 'empty': b''},
+                           expected_files={'source.bin': b'hello\xff\n+end!', 'target.bin': b'',
+                                           'copy.bin': files['source.bin'], 'new.bin': b'created',
+                                           'empty': b'', 'new-empty': b''})
+        self.check_program((ROOT / 'examples' / 'crlf-to-lf.ktn').read_bytes(), ['text', 'text'],
+                           files={'text': b'one\r\n\r\ntwo\nlast\r'},
+                           expected_files={'text': b'one\n\ntwo\nlast\r'})
+        self.check_program((ROOT / 'examples' / 'append-line.ktn').read_bytes(), ['log', 'done'],
+                           files={'log': b'start\n'}, expected_files={'log': b'start\ndone\n'})
+        self.check_program('"saved" "out" write-file "stop" fail', status=1, diagnostic='stop',
+                           expected_files={'out': b'saved'})
+
+        raw_name = os.fsdecode(b'raw-\xff %s')
+        self.check_program('0 arg read-file "copy" write-file', [os.fsencode(raw_name)],
+                           files={raw_name: b'\xfe'}, expected_files={raw_name: b'\xfe', 'copy': b'\xfe'})
+
+    def test_native_read_limits_and_recovery(self):
+        files = {'exact': b'x' * 1048576, 'big': b'x' * 1048577,
+                 'nul': b'bad\0input', 'empty': b'', 'good': b'valid', 'dir/child': b''}
+        self.check_program('"exact" read-file byte-length say', files=files, expected_files=files)
+        self.check_program(''.join(f'"{name}" try-read-file .s drop drop '
+                                  for name in ['absent', 'big', 'nul', 'dir', 'empty', 'good']),
+                           files=files, expected_files=files)
+        for name, diagnostic in [('absent', 'cannot open file'), ('big', 'file exceeds'),
+                                 ('nul', 'NUL byte in file'), ('dir', 'cannot read file')]:
+            with self.subTest(name=name):
+                self.check_program(f'"{name}" read-file "good" write-file',
+                                   status=1, diagnostic=diagnostic, files=files, expected_files=files)
+        # Appending never reads or validates the existing contents.
+        self.check_program('"suffix" "binary" append-file', files={'binary': b'\0' + files['big']},
+                           expected_files={'binary': b'\0' + files['big'] + b'suffix'})
+
+    def test_native_file_errors(self):
+        files = {'out': b'keep', 'dir/child': b''}
+        for word in ['write-file', 'try-write-file', 'append-file', 'try-append-file']:
+            for source in [f'123 "out" {word}', f'"contents" false {word}']:
+                with self.subTest(source=source):
+                    self.check_program(source, status=1, diagnostic='expected string',
+                                       files=files, expected_files=files)
+        for word in ['read-file', 'try-read-file']:
+            self.check_program(f'false {word}', status=1, diagnostic='expected string')
+        for word in ['read-file', 'try-read-file', 'write-file', 'try-write-file',
+                     'append-file', 'try-append-file']:
+            self.check_program(word, status=1, diagnostic='stack underflow')
+        self.check_program('"x" "missing/out" try-write-file say '
+                           '"x" "dir" try-write-file say "x" "dir" try-append-file say',
+                           files=files, expected_files=files)
+        for word in ['write-file', 'append-file']:
+            self.check_program(f'"x" "dir" {word}', status=1, diagnostic='cannot open file',
+                               files=files, expected_files=files)
+
+    @unittest.skipUnless(Path('/dev/full').exists(), 'requires /dev/full')
+    def test_native_buffered_write_failures(self):
+        for word in ['try-write-file', 'try-append-file']:
+            self.check_program(f'"x" "/dev/full" {word} say '
+                               f'"x" ' + 'dup concat ' * 16 + f'"/dev/full" {word} say')
+        for word in ['write-file', 'append-file']:
+            # C may report a buffered close error; Rust may fail during write.
+            self.check_program(f'"x" "/dev/full" {word}', status=1, diagnostic='cannot')
+
+    def test_native_file_handles_and_retained_reads(self):
+        self.check_program('"good" read-file ' +
+                           '"bad" try-read-file drop drop "good" read-file drop ' * 64 +
+                           '"good" read-file say say', files={'good': b'saved', 'bad': b'\0'},
+                           expected_files={'good': b'saved', 'bad': b'\0'}, descriptor_limit=32)
+
     def test_malformed_strings_preserve_output(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
@@ -301,7 +400,7 @@ class NativeTests(unittest.TestCase):
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
             for program in ['unknown', '{ 42 } call', 'define x { 1 } x',
-                            '9223372036854775808', '1;system(0)', 'read-file']:
+                            '9223372036854775808', '1;system(0)', 'call']:
                 source.write_text(program)
                 for host in HOSTS:
                     output.write_bytes(b'keep this')

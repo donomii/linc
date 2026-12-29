@@ -42,7 +42,19 @@ define compile-word {
     dup "print" = { drop "n_print(0);" } {
     dup "say" = { drop "n_print(1);" } {
     dup ".s" = { drop "n_print(2);" } {
+    dup "read-file" = { drop "n_read_file(false);" } {
+    dup "try-read-file" = { drop "n_read_file(true);" } {
+    dup "write-file" = { drop "n_write_file(false, false);" } {
+    dup "try-write-file" = { drop "n_write_file(true, false);" } {
+    dup "append-file" = { drop "n_write_file(false, true);" } {
+    dup "try-append-file" = { drop "n_write_file(true, true);" } {
     "unsupported native token: " swap concat fail
+    } if
+    } if
+    } if
+    } if
+    } if
+    } if
     } if
     } if
     } if

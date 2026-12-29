@@ -6,9 +6,9 @@ executable. The generated code calls the small helpers in `linc-native.h`
 directly: it includes no source parser, word lookup, or interpreter executable.
 
 This is the first bootstrap stage toward self-hosting, **not a fully self-hosted
-compiler yet**. Its own source still uses definitions, quotations, and file
-operations that this stage cannot compile. Strings, basic collections, and a
-byte-oriented lexer are now supported.
+compiler yet**. Its own source still uses definitions and quotation combinators
+that this stage cannot compile. Strings, basic collections, file operations,
+and a byte-oriented lexer are now supported.
 
 ## Build and run
 
@@ -47,6 +47,7 @@ program data; it has no interpreter options such as `-e` or `--help`.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice concat`.
 - `pack array-length array-at split join`.
+- `read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
@@ -63,9 +64,8 @@ make native NATIVE_SOURCE=examples/native-greeting.ktn
 ```
 
 Strings can also come from program arguments. Definitions, quotations,
-combinators, file operations, and words outside the list remain
-unsupported. Unsupported tokens fail compilation before the output file is
-opened. Integer constants are range checked and canonicalized, including
+combinators, and words outside the list remain unsupported. Unsupported tokens
+fail compilation before the output file is opened. Integer constants are range checked and canonicalized, including
 `INT64_MIN`. Every literal byte becomes a fixed-width, three-digit octal C escape,
 so quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Literal strings live in static storage in the native
@@ -114,6 +114,42 @@ There is also no runtime parser allocation. Exact memory-exhaustion points can
 therefore differ from either interpreter; the budget does not limit total
 process memory or C compilation resources.
 
+The six file words have the same stack effects and error behavior as the
+interpreters. Reads accept complete NUL-free files up to 1 MiB and preserve all
+other bytes. `try-read-file` returns `contents true` or `"" false` for I/O, size,
+or NUL failures. Writes create or truncate; appends create or extend existing
+files without reading them. `try-write-file` and `try-append-file` return a boolean
+for open, write, and close success. Operand types are checked before opening an
+output. Relative paths use the executable's working directory.
+
+The native reader uses one reusable 1 MiB-plus-one-byte scratch buffer outside
+the arena. Every opened handle is closed before returning or reporting a fatal
+I/O error. Only a completely read, validated, successfully closed file is copied
+to arena storage; rejected reads retain no contents. Later reads do not change
+earlier strings. Unlike the current C interpreter, native reads allocate retained
+storage after closing the input, including on allocation failure. Native output
+checks both writes and closes, including errors from flushing buffered data.
+
+File changes are not atomic or rolled back: failures can leave truncated files,
+partial writes or appends, and files created before a later error. An append
+accepts an existing file containing NUL bytes or larger than 1 MiB, since only
+the appended string is written. No word adds a newline automatically or promises
+durability. Streaming and networking remain future work.
+
+The existing copy, CRLF conversion, and append-line examples now compile natively:
+
+```sh
+make native NATIVE_SOURCE=examples/copy.ktn NATIVE_OUTPUT=build/copy
+./build/copy source.txt destination.txt
+make native NATIVE_SOURCE=examples/crlf-to-lf.ktn NATIVE_OUTPUT=build/normalize
+./build/normalize text.txt text.txt
+```
+
+Both examples finish reading before opening the destination, so using the same
+path is supported and read failures preserve the destination. Programs that use
+`try-*` flags with quotation-based branching still need an interpreter until
+native combinators are available.
+
 The compiler reads and translates the entire input before writing. It inherits
 the host's 1 MiB text limits, execution budget, and allocation budget. It accepts
 at most 4,000 source tokens, reserving data-stack space for compiler temporaries;
@@ -141,6 +177,11 @@ leaves existing output unchanged. String-operation checks include bounds and
 type errors, full-range integer formatting, the 1 MiB size boundary, retained
 values, and arena exhaustion. Collection checks include mixed/nested arrays,
 unsupported equality, empty fields, byte delimiters, and element/size limits.
+File tests run each implementation in a separate temporary directory and compare
+resulting bytes as well as status and output. They cover same-path copies,
+recoverable failures, type checks before truncation, size/NUL rejection, and
+handle closure under a low descriptor limit. Buffered-write checks use `/dev/full`
+when available; descriptor-limit checks require Unix, as does the Rust host.
 Native test programs run with their source removed and an empty executable
 search path. `make sanitize`
 also runs this suite using the sanitized C host and builds the generated native
@@ -150,7 +191,7 @@ The next stages are:
 
 1. Add quotations and named definitions, retaining direct compiled calls and
    shared semantics; improve lexer diagnostics and large-literal efficiency.
-2. Add quotation combinators and the file primitives used by `compile.ktn`.
+2. Add quotation combinators used by `compile.ktn`, with shared stack semantics.
 3. Compile the compiler itself using an interpreter-hosted bootstrap; run that
    native compiler to rebuild its own source.
 4. Require successive native compiler stages to emit identical C and pass the

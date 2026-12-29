@@ -1,3 +1,4 @@
+// Native build: make native NATIVE_SOURCE=examples/crlf-to-lf.ktn NATIVE_OUTPUT=build/normalize
 // Convert CRLF pairs to LF, preserving all other bytes and empty lines.
 // Read and convert before opening the output; same-path conversion is supported.
 // Run: ./kitten examples/crlf-to-lf.ktn input.txt output.txt

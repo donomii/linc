@@ -1,3 +1,4 @@
+// Native build: make native NATIVE_SOURCE=examples/copy.ktn NATIVE_OUTPUT=build/copy
 // Copy a NUL-free file of at most 1 MiB, replacing the destination contents.
 // Run: ./kitten examples/copy.ktn source.txt destination.txt
 // Finish reading before opening the destination, even if both paths are equal.

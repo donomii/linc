@@ -286,6 +286,61 @@ static inline void n_join(void) {
     }
     n_push_s(text);
 }
+static inline _Noreturn void n_io_fail(const char *operation, const char *path, int error) {
+    fprintf(stderr, "<native>:instruction %zu: error: cannot %s file '%s': %s\n",
+            n_step, operation, path, strerror(error));
+    n_cleanup();
+    exit(EXIT_FAILURE);
+}
+static inline void n_read_file(bool recoverable) {
+    const char *path = n_pop(N_STRING).as.string;
+    FILE *input = fopen(path, "rb");
+    const char *operation = input ? NULL : "open", *problem = NULL;
+    int error = errno;
+    /* Reused scratch storage is outside the arena; retain only valid contents. */
+    static char buffer[N_STRING_LIMIT + 1];
+    size_t length = 0, got;
+    if (input) {
+        while ((got = fread(buffer + length, 1, sizeof(buffer) - length, input))) {
+            length += got;
+            if (length > N_STRING_LIMIT) {
+                problem = "file exceeds 1048576 byte limit";
+                break;
+            }
+        }
+        if (!problem && ferror(input)) { operation = "read"; error = errno; }
+        if (!problem && !operation && memchr(buffer, '\0', length)) problem = "NUL byte in file";
+        int closed = fclose(input);
+        if (!problem && !operation && closed) { operation = "close"; error = errno; }
+    }
+    bool success = !problem && !operation;
+    if (!success && !recoverable) {
+        if (problem) n_fail(problem);
+        n_io_fail(operation, path, error);
+    }
+    /* Close before allocation, including allocation failures. Rejected reads
+     * expose no partial data and consume no arena space. */
+    n_push_s(success ? n_copy_text(buffer, length) : "");
+    if (recoverable) n_push_b(success);
+}
+static inline void n_write_file(bool recoverable, bool append) {
+    const char *path = n_pop(N_STRING).as.string;
+    const char *text = n_pop(N_STRING).as.string; /* Check both before opening. */
+    FILE *output = fopen(path, append ? "ab" : "wb");
+    bool success = false;
+    if (!output && !recoverable) n_io_fail("open", path, errno);
+    if (output) {
+        size_t length = strlen(text), written = fwrite(text, 1, length, output);
+        bool write_failed = written != length || ferror(output);
+        int write_error = errno;
+        int closed = fclose(output); /* Includes buffered write failures. */
+        int close_error = errno;
+        if (!recoverable && write_failed) n_io_fail("write", path, write_error);
+        if (!recoverable && closed) n_io_fail("close", path, close_error);
+        success = !write_failed && !closed;
+    }
+    if (recoverable) n_push_b(success);
+}
 static inline void n_fail_word(void) { n_fail(n_pop(N_STRING).as.string); }
 static inline void n_display(NValue value) {
     if (value.type == N_INTEGER) printf("%" PRId64, value.as.integer);
