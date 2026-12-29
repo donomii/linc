@@ -118,6 +118,7 @@ changes them.
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
 | `each` | `array quotation -- ...`; push each element and execute the quotation |
 | `map` | `array quotation -- array`; transform each element with a checked `value -- value` body |
+| `filter` | `array quotation -- array`; retain elements with a checked `value -- boolean` predicate |
 | `call` | `quotation -- ...`; execute quotation |
 | `dip` | `a quotation -- ... a`; hide `a`, run quotation, restore `a` |
 | `if` | `boolean then else -- ...`; execute one of two quotations |
@@ -242,6 +243,33 @@ element consumes an execution step, and stack, call-depth, and arena limits stil
 apply. `./kitten examples/sum-squares.ktn "2,-3,4"` prints `29` by parsing and
 squaring fields with `map`, then accumulating with `each`. Invalid integers and
 arithmetic overflow remain errors.
+
+`filter` consumes an array and a predicate quotation, returning a new array of
+the original elements for which the predicate returns `true`. It visits each
+element exactly once in order; retained elements keep their order, types, and
+values. The input array is unchanged. The predicate receives one element and
+must consume it and leave exactly one boolean. Other result types, zero results,
+or extra results are runtime errors at the `filter` word. As with `map`, lower
+stack values are hidden while the predicate runs, including in nested
+combinators. An empty array skips the predicate and returns an empty array.
+
+```kitten
+3 -1 2 3 4 pack { 0 > } filter { say } each   // 3, 2, 3
+"a,,b," "," split { byte-length 0 > } filter "," join say   // a,b
+```
+
+Predicates may perform I/O, and failures do not undo earlier side effects. Each
+visited element consumes an execution step, even when rejected. Stack and call
+depth limits still apply. Result storage reserves room for the input's full
+length in the arena, even if fewer elements are kept; it lives until exit.
+
+`./kitten examples/nonempty-lines.ktn input.txt output.txt` removes empty
+LF-delimited lines and ends every retained line with LF. Spaces and CR bytes
+are content, so whitespace-only lines and CRLF blank lines are retained. Empty
+input or only LF bytes produces an empty file. The example reads and transforms
+the whole input before writing, supports the same input and output path, and
+leaves existing output unchanged on conversion errors. It shares the 1 MiB
+string and file limits, `split`'s 4,095-field limit, and non-atomic file writes.
 
 `while` consumes two quotations. It runs the condition, consumes its top boolean,
 and runs the body if that boolean is `true`; then it checks again. A `false`
@@ -430,7 +458,7 @@ Unprinted stack values are discarded at exit.
 
 The prototype caps input at 1 MiB, the data stack at 4,096 values, definitions at
 256, quotation nesting and call depth at 256, and execution at 1,000,000 steps.
-Every executed token, every `times`, `each`, or `map` iteration, and every `while`
+Every executed token, every `times`, `each`, `map`, or `filter` iteration, and every `while`
 condition check (including the final false check) consumes a step, even for empty
 quotations.
 These are explicit prototype limits, not a sandbox for hostile code.

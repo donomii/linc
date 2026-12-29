@@ -1,0 +1,4 @@
+// Remove empty LF-delimited lines; end every retained line with LF.
+// Run: ./kitten examples/nonempty-lines.ktn input.txt output.txt
+0 arg read-file "\n" split { byte-length 0 > } filter
+{ "\n" concat } map "" join 1 arg write-file

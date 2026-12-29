@@ -144,6 +144,74 @@ class LanguageTests(unittest.TestCase):
                 self.bad(f'99 1 1 pack {{ {body} }} map', 'stack underflow')
         self.bad('99 1 1 pack { 2 pack } map', 'pack count exceeds available stack values')
 
+    def test_filter(self):
+        self.ok('99 3 -1 2 3 4 pack { 0 > } filter { say } each say', '3\n2\n3\n99\n')
+        self.ok('0 pack { unknown } filter array-length say', '0\n')
+        self.ok('1 true "cat" 3 pack { drop true } filter { say } each', '1\ntrue\ncat\n')
+        self.ok('1 2 2 pack { drop false } filter array-length say', '0\n')
+        self.ok('false true false true 4 pack {} filter { say } each', 'true\ntrue\n')
+        self.ok('1 2 2 pack dup { 1 > } filter { say } each { say } each', '2\n1\n2\n')
+        self.ok('1 2 2 pack 0 pack 2 pack { { 0 > } filter array-length 0 > } filter '
+                '{ array-length say } each', '2\n')
+        self.ok('99 1 2 2 pack 1 pack { 42 swap { 1 > } filter 0 array-at + } map '
+                '0 array-at say say', '44\n99\n')
+        self.ok('1 2 2 pack { 1 pack { 1 + } map 0 array-at 2 > } filter { say } each', '2\n')
+        self.ok('define positive { 0 > } -1 2 2 pack { positive } filter 0 array-at say', '2\n')
+        self.ok('99 true 1 pack { .s } filter drop say', 'true\n99\n')
+        self.ok('4095 { true } times 4095 pack {} filter array-length say', '4095\n')
+
+    def test_filter_errors_and_limits(self):
+        for source, message in [
+            ('filter', 'stack underflow'), ('{} filter', 'stack underflow'),
+            ('1 {} filter', 'expected array'), ('0 pack 1 filter', 'expected quotation'),
+            ('1 1 pack { drop }\nfilter', '<stdin>:2:1: error: filter quotation must leave exactly one value'),
+            ('true 1 pack { dup } filter', 'filter quotation must leave exactly one value'),
+            ('1 1 pack {\nmissing\n} filter', '<stdin>:2:1: error: unknown word'),
+            ('4095 { true } times 4095 pack 250 { {} filter } times', 'execution step limit'),
+            ('4095 { false } times 4095 pack 250 { dup {} filter drop } times', 'execution step limit'),
+            ('define forever { true 1 pack { drop forever } filter } forever', 'call depth limit'),
+            ('define filter {}', 'invalid or reserved'),
+        ]:
+            with self.subTest(source=source):
+                self.bad(source, message)
+        for value in ['0', '1', '"true"', '{}', '0 pack']:
+            with self.subTest(value=value):
+                self.bad(f'{value} 1 pack {{}}\nfilter', '<stdin>:2:1: error: expected boolean')
+        for body in ['+', 'swap', 'drop drop true', '{ + } call']:
+            with self.subTest(body=body):
+                self.bad(f'99 1 1 pack {{ {body} }} filter', 'stack underflow')
+        self.bad('99 1 1 pack { 2 pack } filter', 'pack count exceeds available stack values')
+        result = run('1 0 2 3 pack { dup say 10 swap / 0 > } filter')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('division by zero', result.stderr)
+        self.assertEqual(result.stdout, '1\n0\n')
+
+    def test_nonempty_lines_example(self):
+        example = str(ROOT / 'examples' / 'nonempty-lines.ktn')
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.txt'
+            destination = Path(directory) / 'output.txt'
+            for content in [b'', b'\n\n', b'one', b'\none\n\ntwo\n',
+                            b' \n\n\t\n', b'a\r\n\r\nb', '猫\n\n犬'.encode(), b'\xff\n\n']:
+                expected = b''.join(line + b'\n' for line in content.split(b'\n') if line)
+                for target in [destination, source]:
+                    with self.subTest(content=content, same_path=target == source):
+                        destination.write_bytes(b'old contents')
+                        source.write_bytes(content)
+                        result = run(args=[example, str(source), str(target)])
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertEqual(result.stdout, '')
+                        self.assertEqual(result.stderr, '')
+                        self.assertEqual(target.read_bytes(), expected)
+            for content, message in [(b'x' * (1024 * 1024), 'concatenated string exceeds'),
+                                     (b'\n' * 4095, 'split exceeds')]:
+                source.write_bytes(content)
+                destination.write_bytes(b'keep me')
+                result = run(args=[example, str(source), str(destination)])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(message, result.stderr)
+                self.assertEqual(destination.read_bytes(), b'keep me')
+
     def test_sum_squares_example(self):
         example = str(ROOT / 'examples' / 'sum-squares.ktn')
         for values in [[2, -3, 4], [0], [-9, 10], [3037000499]]:
