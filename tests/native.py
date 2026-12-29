@@ -3,7 +3,6 @@
 import os
 from pathlib import Path
 import random
-import resource
 import shlex
 import subprocess
 import sys
@@ -40,16 +39,22 @@ class NativeTests(unittest.TestCase):
             source = source.encode()
 
         def run_runtime(command, **options):
+            if descriptor_limit:
+                # A preexec_fn can deadlock after fork when the loopback fixture
+                # has a server thread. Set limits in a fresh process, then exec
+                # the tested runtime with the same argv and empty native PATH.
+                command = [sys.executable, '-c',
+                           'import os, resource, sys\n'
+                           'limit = int(sys.argv[1])\n'
+                           'resource.setrlimit(resource.RLIMIT_NOFILE, (limit, limit))\n'
+                           'os.execv(sys.argv[2], sys.argv[2:])',
+                           str(descriptor_limit), *command]
             def runner(command, **options):
                 return run_input(command, stdin_data, stdin_error, **options)
             if network_case is not None:
                 return run_network(command, network_case, runner=runner, **options)
             return runner(command, **options)
 
-        def limit_descriptors():
-            resource.setrlimit(resource.RLIMIT_NOFILE, (descriptor_limit, descriptor_limit))
-
-        runtime_options = {'preexec_fn': limit_descriptors} if descriptor_limit else {}
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
             program = directory / 'source.ktn'
@@ -73,8 +78,7 @@ class NativeTests(unittest.TestCase):
                 generated_bytes.append(generated.read_bytes())
             for host, run_dir in zip(HOSTS, run_dirs):
                 interpreted.append(run_runtime([host, str(program), *args],
-                                                   cwd=run_dir, capture_output=True, timeout=10,
-                                                   **runtime_options))
+                                               cwd=run_dir, capture_output=True, timeout=10))
             for output in generated_bytes[1:]:
                 self.assertEqual(generated_bytes[0], output)
             build = subprocess.run([*CC, '-std=c11', '-O2', '-Wall', '-Wextra',
@@ -87,7 +91,7 @@ class NativeTests(unittest.TestCase):
             generated.unlink()
             env = dict(os.environ, PATH='')
             native = run_runtime([str(executable), *args], cwd=run_dirs[-1], env=env,
-                                    capture_output=True, timeout=10, **runtime_options)
+                                 capture_output=True, timeout=10)
             self.assertEqual(native.returncode, status, native.stderr)
             if expected_stdout is not None:
                 self.assertEqual(native.stdout, expected_stdout.encode() if isinstance(expected_stdout, str)
