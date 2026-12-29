@@ -1,0 +1,9 @@
+// Number lines from standard input, preserving empty lines and raw bytes.
+// printf 'red\n\nblue\n' | ./kitten examples/number-lines.ktn
+// A final line without LF is still printed with a newline. CR is content.
+0
+{ read-line } {
+    swap 1 + dup format-int ": " concat print swap say
+} while
+// EOF leaves the counter and an empty string.
+drop drop

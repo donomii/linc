@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 
+from stdin_cases import cases as stdin_cases, run_input
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -31,7 +32,8 @@ def compile_source(host, source, output):
 
 class NativeTests(unittest.TestCase):
     def check_program(self, source, args=(), status=0, diagnostic=None,
-                      files=None, expected_files=None, descriptor_limit=None, expected_stdout=None):
+                      files=None, expected_files=None, descriptor_limit=None, expected_stdout=None,
+                      stdin_data=None, stdin_error=False):
         if isinstance(source, str):
             source = source.encode()
 
@@ -61,7 +63,7 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(result.stderr, b'')
                 generated_bytes.append(generated.read_bytes())
             for host, run_dir in zip(HOSTS, run_dirs):
-                interpreted.append(subprocess.run([host, str(program), *args],
+                interpreted.append(run_input([host, str(program), *args], stdin_data, stdin_error,
                                                    cwd=run_dir, capture_output=True, timeout=10,
                                                    **runtime_options))
             for output in generated_bytes[1:]:
@@ -75,11 +77,12 @@ class NativeTests(unittest.TestCase):
             program.unlink()
             generated.unlink()
             env = dict(os.environ, PATH='')
-            native = subprocess.run([str(executable), *args], cwd=run_dirs[-1], env=env,
+            native = run_input([str(executable), *args], stdin_data, stdin_error, cwd=run_dirs[-1], env=env,
                                     capture_output=True, timeout=10, **runtime_options)
             self.assertEqual(native.returncode, status, native.stderr)
             if expected_stdout is not None:
-                self.assertEqual(native.stdout, expected_stdout.encode())
+                self.assertEqual(native.stdout, expected_stdout.encode() if isinstance(expected_stdout, str)
+                                 else expected_stdout)
             for result in interpreted:
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(native.stdout, result.stdout)
@@ -97,6 +100,19 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_standard_input_lines(self):
+        for source, data, expected, diagnostic in stdin_cases():
+            with self.subTest(source=source, input_length=len(data)):
+                self.check_program(source, stdin_data=data, expected_stdout=expected,
+                                   status=int(diagnostic is not None), diagnostic=diagnostic)
+        self.check_program((ROOT / 'examples' / 'number-lines.ktn').read_bytes(),
+                           stdin_data=b'red\n\nblue', expected_stdout=b'1: red\n2: \n3: blue\n')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'directory stdin needs Linux')
+    def test_standard_input_read_error(self):
+        self.check_program('read-line', stdin_error=True, status=1,
+                           diagnostic='cannot read standard input', expected_stdout=b'')
 
     def test_array_slicing_and_concatenation(self):
         for source, expected in [*valid_cases(), *generated_cases(12)]:
@@ -298,7 +314,7 @@ class NativeTests(unittest.TestCase):
             ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'try-append-file',
-                     'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat',
+                     'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
                      '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:

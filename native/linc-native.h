@@ -396,6 +396,21 @@ static inline _Noreturn void n_io_fail(const char *operation, const char *path, 
     n_cleanup();
     exit(EXIT_FAILURE);
 }
+static inline void n_read_line(void) {
+    static char text[N_STRING_LIMIT + 1];
+    size_t length = 0;
+    int byte = EOF;
+    while (length <= N_STRING_LIMIT) {
+        byte = fgetc(stdin);
+        if (byte == EOF || byte == '\n') break;
+        text[length++] = (char)byte;
+    }
+    if (ferror(stdin)) n_fail("cannot read standard input");
+    if (length > N_STRING_LIMIT) n_fail("line exceeds 1048576 byte limit");
+    if (memchr(text, '\0', length)) n_fail("NUL byte in line");
+    n_push_s(n_copy_text(text, length));
+    n_push_b(length > 0 || byte == '\n');
+}
 static inline void n_read_file(bool recoverable) {
     const char *path = n_pop(N_STRING).as.string;
     FILE *input = fopen(path, "rb");

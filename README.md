@@ -167,6 +167,7 @@ changes them.
 | `concat` | `left right -- string`; concatenate two strings in that order |
 | `split` | `string delimiter -- array`; split at exact nonempty byte sequences |
 | `join` | `array separator -- string`; join string elements with a separator |
+| `read-line` | `-- string boolean`; read one stdin line, or return `"" false` at EOF |
 | `read-file` | `path -- string`; read a complete NUL-free file (up to 1 MiB) |
 | `try-read-file` | `path -- string boolean`; read a file, or return `"" false` |
 | `write-file` | `contents path --`; create or replace a file with a string's bytes |
@@ -463,6 +464,41 @@ the output, so using the same path is supported and conversion errors leave the
 output alone. It shares `read-file`'s 1 MiB and NUL-free restrictions and `split`'s
 4,095-field limit; writing is still non-atomic.
 
+`read-line` reads one LF-delimited line from standard input. It returns the
+line without its terminating LF followed by `true`. An empty line returns
+`"" true`; EOF before any bytes returns `"" false`. A final nonempty line without
+LF is returned once with `true`. A trailing LF does not create an extra empty
+line, and repeated reads at EOF continue to return `"" false`.
+
+```sh
+printf 'red\n\nblue\n' | ./kitten -e '{ read-line } { say } while drop'
+printf 'red\n\nblue' | ./kitten examples/number-lines.ktn
+```
+
+Supply the program with a filename or `-e` when using standard input as data.
+When the program itself is read from stdin, source loading consumes that stream
+before execution, so `read-line` sees EOF. The native executable always uses
+stdin as program data. Input is never evaluated as source.
+
+Each line may contain up to 1 MiB of content, excluding LF. NUL bytes, longer
+lines, and input I/O failures are fatal errors with no partial result. Earlier
+output remains, and already-consumed input cannot be rewound. The boolean
+reports line availability, not recoverable errors. Reads block until LF, EOF,
+an error, or the size limit is exceeded; there is no timeout.
+
+On Unix, all bytes other than the removed LF are preserved, including CR and
+invalid UTF-8. Thus CRLF input leaves a final CR in each returned string. C and
+native builds use the host's existing stdin mode; platforms with text-mode
+translation can translate CRLF before the language sees it. Rust currently
+supports Unix only.
+
+There is no whole-stream 1 MiB or 4,095-line limit. C/native use bounded reusable
+scratch storage; Rust uses a bounded temporary byte buffer. Returned strings
+remain immutable and retained until exit, including empty results. Total arena
+and execution limits still apply, so this is incremental input, not unlimited
+constant-memory stream processing. `examples/number-lines.ktn` prints numbered
+lines, including empty lines, and adds LF to a final unterminated line.
+
 `read-file` consumes a string path and returns the file contents as an immutable
 string. Relative paths resolve against the process's working directory. The file
 is opened in binary mode, so bytes and line endings are preserved, and its handle
@@ -505,7 +541,7 @@ read. The flag does not distinguish failure causes. For example:
 Run `./kitten examples/cat-or.ktn settings.txt "default settings"` to print a
 file's contents or fallback text without adding a newline. Stack underflow,
 non-string paths, allocation failures, and other resource limits remain fatal;
-`try-read-file` does not catch unrelated errors. Streaming remains future work.
+`try-read-file` does not catch unrelated errors. File-handle streaming remains future work.
 
 `write-file` consumes a contents string followed by a path string. It creates the
 file or truncates an existing file, writes the bytes in binary mode without an
@@ -609,8 +645,8 @@ diagnostics with replacement characters. Language strings, file contents,
 and program arguments remain raw bytes. Full Windows support for Rust and an
 identical cross-implementation allocation accounting model are future work.
 
-File reading, file writing, and standard output are available. Streaming I/O and
-networking are not implemented yet.
+Whole-file reading/writing, line-oriented standard input, and standard output
+are available. Explicit file streams and networking are not implemented yet.
 
 ## Tests
 
@@ -639,7 +675,7 @@ only Python's standard library.
 
 1. Improve diagnostics and add a persistent REPL.
 2. Add byte/string operations and collections with clear ownership rules.
-3. Add streaming I/O and recoverable I/O errors.
+3. Add file-handle streaming and more recoverable I/O errors.
 4. Introduce stack-effect checking for definitions and quotation combinators.
 5. Add modules and a standard vocabulary written in the language.
 6. Add a small POSIX networking layer with explicit resource lifetime and tests
@@ -665,7 +701,10 @@ as implementation references.
 The Rust port follows this repository's public MIT-licensed C implementation
 and language tests. The public [Rust standard-library documentation](https://doc.rust-lang.org/std/),
 particularly [`File` and its close-error behavior](https://doc.rust-lang.org/std/fs/struct.File.html),
-was also consulted. Rust is distributed under [MIT](https://github.com/rust-lang/rust/blob/main/LICENSE-MIT)
+was also consulted. The line reader uses the public
+[`BufRead`](https://doc.rust-lang.org/std/io/trait.BufRead.html) and
+[`Take`](https://doc.rust-lang.org/std/io/struct.Take.html) API documentation to
+read bounded byte lines while retaining buffered stdin data. Rust is distributed under [MIT](https://github.com/rust-lang/rust/blob/main/LICENSE-MIT)
 or [Apache-2.0](https://github.com/rust-lang/rust/blob/main/LICENSE-APACHE).
 No external implementation code is copied or vendored.
 

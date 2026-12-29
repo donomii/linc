@@ -109,10 +109,12 @@ define compile-word-8 {
     } if
 }
 define compile-word-9 {
+    dup "read-line" = { drop "n_read_line();" } {
     dup "arg-count" = { drop "n_arg_count();" } {
     dup "parse-int" = { drop "n_parse_int(false);" } {
     dup "read-file" = { drop "n_read_file(false);" } {
     drop false
+    } if
     } if
     } if
     } if

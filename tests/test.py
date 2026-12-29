@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from stdin_cases import cases as stdin_cases, run_input
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
 
 BINARY = str(Path(sys.argv.pop(1) if len(sys.argv) > 1 else './kitten').resolve())
@@ -31,6 +32,32 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_standard_input_lines(self):
+        for source, data, expected, diagnostic in stdin_cases():
+            with self.subTest(source=source, input_length=len(data)):
+                result = run_input([BINARY, '-e', source], data, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, int(diagnostic is not None), result.stderr)
+                self.assertEqual(result.stdout, expected)
+                if diagnostic:
+                    self.assertIn(diagnostic.encode(), result.stderr)
+                else:
+                    self.assertEqual(result.stderr, b'')
+        result = run_input([BINARY, str(ROOT / 'examples' / 'number-lines.ktn')],
+                           b'red\n\nblue', capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, b'1: red\n2: \n3: blue\n')
+        # Source-from-stdin consumes the stream before execution starts.
+        self.ok('read-line say byte-length say', 'false\n0\n')
+        self.bad('define read-line {}', 'invalid or reserved definition name')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), 'directory stdin needs Linux')
+    def test_standard_input_read_error(self):
+        result = run_input([BINARY, '-e', 'read-line'], bad_input=True,
+                           capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b'cannot read standard input', result.stderr)
+        self.assertEqual(result.stdout, b'')
 
     def test_array_slicing_and_concatenation(self):
         for source, expected in [*valid_cases(), *generated_cases()]:

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from stdin_cases import cases as stdin_cases, run_input
 from array_cases import valid_cases, error_cases, generated_cases
 
 BINARIES = [str(Path(p).resolve()) for p in sys.argv[1:3]]
@@ -27,6 +28,13 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_standard_input_lines(self):
+        for source, data, _, _ in stdin_cases():
+            results = [run_input([binary, '-e', source], data, capture_output=True, timeout=10)
+                       for binary in BINARIES]
+            self.assertEqual((results[0].returncode, results[0].stdout, results[0].stderr),
+                             (results[1].returncode, results[1].stdout, results[1].stderr))
 
     def test_array_slicing_and_concatenation(self):
         for source, _ in [*valid_cases(), *generated_cases(), *error_cases()]:

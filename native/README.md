@@ -86,7 +86,7 @@ there are no special exemptions for the compiler.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `pack array-length array-at array-slice array-concat split join`.
-- `read-file try-read-file write-file try-write-file append-file try-append-file`.
+- `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `print say .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
@@ -164,6 +164,16 @@ make native NATIVE_SOURCE=examples/factorial.ktn NATIVE_OUTPUT=build/factorial
 make native NATIVE_SOURCE=examples/named-file-report.ktn NATIVE_OUTPUT=build/report
 ./build/report first.txt second.txt
 ```
+
+`read-line` reads one bounded line from stdin and returns `line true`, stripping
+only LF; EOF before any bytes returns `"" false`. Empty lines and final lines
+without LF are supported. NUL, over-1-MiB content, and input I/O errors are fatal.
+The native executable takes stdin directly as program data, and its behavior
+matches both interpreters when their source is supplied by filename or `-e`.
+On Unix, CR and invalid UTF-8 bytes are preserved; C text-mode stdin translation
+can differ on other platforms. Returned lines remain in the arena until exit,
+so incremental input still has the normal total memory and execution limits.
+`examples/number-lines.ktn` runs unchanged under all three implementations.
 
 `array-slice` copies a checked range of element slots; `array-concat` combines
 two arrays left-to-right, rejecting results above 4,095 elements. Both preserve
@@ -324,7 +334,7 @@ Remaining work includes improving compiler resource headroom, input-source
 locations in diagnostics, and large-literal encoding. The current compiler can
 rebuild itself but is still a bounded prototype: it is not a full upstream
 Kitten implementation, and it has no static stack-effect inference, modules,
-streaming I/O, or networking. New language features must preserve the repeatable
+explicit file streams, or networking. New language features must preserve the repeatable
 bootstrap and the independent interpreter comparisons.
 
 The C backend is a deliberate portable first target. Direct machine-code

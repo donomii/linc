@@ -142,7 +142,7 @@ static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map", "filter",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
-    "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-file", "write-file",
+    "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
     "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
     "pack", "array-length", "array-at", "array-slice", "array-concat", "fail", NULL
 };
@@ -463,6 +463,20 @@ static void run_word(const char *name, unsigned depth) {
         bool b = pop_type(BOOLEAN).as.boolean;
         bool a = pop_type(BOOLEAN).as.boolean;
         push((Value){.type = BOOLEAN, .as.boolean = *name == 'a' ? a && b : a || b});
+    } else if (!strcmp(name, "read-line")) {
+        static char text[STRING_LIMIT + 1];
+        size_t length = 0;
+        int byte = EOF;
+        while (length <= STRING_LIMIT) {
+            byte = fgetc(stdin);
+            if (byte == EOF || byte == '\n') break;
+            text[length++] = (char)byte;
+        }
+        if (ferror(stdin)) fail("cannot read standard input");
+        if (length > STRING_LIMIT) fail("line exceeds 1048576 byte limit");
+        if (memchr(text, '\0', length)) fail("NUL byte in line");
+        push((Value){.type = STRING, .as.string = copy_text(text, length)});
+        push((Value){.type = BOOLEAN, .as.boolean = length > 0 || byte == '\n'});
     } else if (!strcmp(name, "read-file") || !strcmp(name, "try-read-file")) {
         const char *path = pop_type(STRING).as.string;
         bool recoverable = !strcmp(name, "try-read-file");

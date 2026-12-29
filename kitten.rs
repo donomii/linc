@@ -3,7 +3,7 @@
 // Byte-preserving OS arguments and explicit close-error handling currently require Unix.
 use std::ffi::{OsStr, OsString};
 use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::os::fd::IntoRawFd;
 use std::os::unix::ffi::OsStrExt;
 use std::rc::Rc;
@@ -17,7 +17,7 @@ const STEP_LIMIT: usize = 1_000_000;
 const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
-    concat split join read-file try-read-file write-file try-write-file \
+    concat split join read-line read-file try-read-file write-file try-write-file \
     append-file try-append-file fail say print .s";
 
 type Bytes = Rc<[u8]>;
@@ -428,6 +428,29 @@ impl Runtime {
                 let b = self.boolean()?;
                 let a = self.boolean()?;
                 self.push(Value::Boolean(if name == b"and" { a && b } else { a || b }))?;
+            }
+            b"read-line" => {
+                let mut bytes = Vec::new();
+                // Leave buffered bytes after LF in the shared stdin buffer.
+                // The adapter caps temporary storage even without a newline.
+                io::stdin()
+                    .lock()
+                    .take((TEXT_LIMIT + 1) as u64)
+                    .read_until(b'\n', &mut bytes)
+                    .map_err(|_| self.error("cannot read standard input"))?;
+                let present = !bytes.is_empty();
+                if bytes.last() == Some(&b'\n') {
+                    bytes.pop();
+                }
+                if bytes.len() > TEXT_LIMIT {
+                    return self.fail("line exceeds 1048576 byte limit");
+                }
+                if bytes.contains(&0) {
+                    return self.fail("NUL byte in line");
+                }
+                let text = self.string(&bytes)?;
+                self.push(Value::String(text))?;
+                self.push(Value::Boolean(present))?;
             }
             b"read-file" | b"try-read-file" => {
                 let path = self.text()?;
