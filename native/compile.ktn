@@ -155,11 +155,13 @@ define compile-word-12 {
     } if
 }
 define compile-word-13 {
+    dup "array-reverse" = { drop "n_array_reverse();" } {
     dup "byte-find-any" = { drop "n_byte_scan(false);" } {
     dup "byte-skip-any" = { drop "n_byte_scan(true);" } {
     dup "try-parse-int" = { drop "n_parse_int(true);" } {
     dup "try-read-file" = { drop "n_read_file(true);" } {
     drop false
+    } if
     } if
     } if
     } if

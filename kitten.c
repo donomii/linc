@@ -235,7 +235,7 @@ static const char *const builtin_names[] = {
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
     "tcp-request", "try-tcp-request", "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
-    "pack", "array-length", "array-at", "array-slice", "array-concat", "string-bytes", "bytes-string", "fail", NULL
+    "pack", "array-length", "array-at", "array-slice", "array-concat", "array-reverse", "string-bytes", "bytes-string", "fail", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -453,6 +453,13 @@ static void run_word(const char *name, unsigned depth) {
         Array *result = allocate(sizeof(*result) + length * sizeof(Value));
         result->length = length;
         memcpy(result->items, array->items + (size_t)start, length * sizeof(Value));
+        push((Value){.type = ARRAY, .as.array = result});
+    } else if (!strcmp(name, "array-reverse")) {
+        Array *array = pop_type(ARRAY).as.array;
+        Array *result = allocate(sizeof(*result) + array->length * sizeof(Value));
+        result->length = array->length;
+        for (size_t i = 0; i < array->length; ++i)
+            result->items[i] = array->items[array->length - 1 - i];
         push((Value){.type = ARRAY, .as.array = result});
     } else if (!strcmp(name, "array-concat")) {
         Array *right = pop_type(ARRAY).as.array;

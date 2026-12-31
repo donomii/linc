@@ -442,7 +442,7 @@ class NativeTests(unittest.TestCase):
             ('define x {' + '{' * 256 + '}' * 257, 'quotation nesting limit exceeded'),
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
-                     'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
+                     'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'array-reverse', 'read-line',
                      'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', 'depth', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:

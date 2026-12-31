@@ -1,9 +1,4 @@
 // Collect arguments into an array, then print them in reverse order.
 // Run: ./kitten examples/reverse-args.ktn one two three
 0 arg-count { dup arg swap 1 + } times drop
-arg-count pack
-dup array-length
-{ dup 0 > }
-{ 1 - over over array-at say }
-while
-drop drop
+arg-count pack array-reverse { say } each

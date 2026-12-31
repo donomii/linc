@@ -92,7 +92,7 @@ there are no special exemptions for the compiler.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `string-bytes bytes-string` (NUL-free byte-array conversion).
-- `pack array-length array-at array-slice array-concat split join`.
+- `pack array-length array-at array-slice array-concat array-reverse split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
 - `print say .s fail`.
@@ -224,8 +224,9 @@ so incremental input still has the normal total memory and execution limits.
 `examples/number-lines.ktn` runs unchanged under all three implementations.
 
 `array-slice` copies a checked range of element slots; `array-concat` combines
-two arrays left-to-right, rejecting results above 4,095 elements. Both preserve
-input arrays and share immutable nested values. Empty results still allocate
+two arrays left-to-right, rejecting results above 4,095 elements. `array-reverse`
+copies elements in reverse order without temporary data-stack slots. All three
+preserve input arrays and share immutable nested values. Empty results still allocate
 arena storage, and repeated copies count against the same memory budget as
 `pack`. Shared conformance vectors check bounds and type failures, ordering,
 input preservation, callable quotation elements, deep nested lifetimes, and

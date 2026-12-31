@@ -359,6 +359,13 @@ static inline void n_bytes_string(void) {
         text[i] = (unsigned char)array->items[i].as.integer;
     n_push_s((char *)text);
 }
+static inline void n_array_reverse(void) {
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    NArray *result = n_new_array(array->length);
+    for (size_t i = 0; i < array->length; ++i)
+        result->items[i] = array->items[array->length - 1 - i];
+    n_push((NValue){.type = N_ARRAY, .as.array = result});
+}
 static inline void n_array_concat(void) {
     const NArray *right = n_pop(N_ARRAY).as.array;
     const NArray *left = n_pop(N_ARRAY).as.array;

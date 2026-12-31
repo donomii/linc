@@ -1,9 +1,19 @@
-"""Shared array slice/concatenation conformance vectors and a Python oracle."""
+"""Shared array slice/concatenation/reversal conformance vectors and a Python oracle."""
 import random
 
 
 def valid_cases():
     return [
+        ('0 pack array-reverse array-length say', '0\n'),
+        ('99 42 1 pack array-reverse {say} each say', '42\n99\n'),
+        ('1 2 3 3 pack dup array-reverse {say} each {say} each', '3\n2\n1\n1\n2\n3\n'),
+        ('"cat" true {42} 7 1 pack 4 pack array-reverse '
+         'dup 0 array-at 0 array-at say dup 1 array-at call say '
+         'dup 2 array-at say 3 array-at say', '7\n42\ntrue\ncat\n'),
+        ('"a" "b" 2 pack 1 pack {array-reverse} map 0 array-at "," join say', 'b,a\n'),
+        ('4094 {0} times 0 pack dup array-reverse array-length say', '0\n'),
+        ('0 4094 {dup 1 +} times 4095 pack array-reverse '
+         'dup 0 array-at say 4094 array-at say', '4094\n0\n'),
         ('99 10 20 30 3 pack 1 2 array-slice {say} each say', '20\n30\n99\n'),
         ('0 pack 0 0 array-slice array-length say', '0\n'),
         ('1 2 2 pack 2 0 array-slice array-length say', '0\n'),
@@ -23,13 +33,19 @@ def valid_cases():
          '4095\n2\n2\n'),
         # Copies share immutable references and must remain safe to release, even
         # when the arrays form a chain much deeper than the call depth limit.
-        ('0 pack 10000 {1 pack 0 1 array-slice 0 pack array-concat} times '
+        ('0 pack 10000 {1 pack 0 1 array-slice 0 pack array-concat array-reverse} times '
          'drop "done" say', 'done\n'),
     ]
 
 
 def error_cases():
     cases = [
+        ('array-reverse', 'stack underflow'),
+        ('true array-reverse', 'expected array'),
+        ('"array" array-reverse', 'expected array'),
+        ('{} array-reverse', 'expected array'),
+        ('1 array-reverse', 'expected array'),
+        ('0 pack 1 1 pack {drop array-reverse} map', 'stack underflow'),
         ('array-slice', 'stack underflow'),
         ('0 0 array-slice', 'stack underflow'),
         ('0 pack true 0 array-slice', 'expected integer'),
@@ -48,7 +64,7 @@ def error_cases():
                          (9223372036854775807, 0), (0, 9223372036854775807),
                          (1, 9223372036854775807)]:
         cases.append((f'10 20 30 3 pack {start} {count} array-slice', 'array slice out of range'))
-    for word in ('array-slice', 'array-concat'):
+    for word in ('array-slice', 'array-concat', 'array-reverse'):
         cases.append((f'define {word} {{}}', 'invalid or reserved definition name'))
     return cases
 
@@ -64,10 +80,10 @@ def generated_cases(count=40):
         def array(values):
             return ' '.join(map(str, values)) + f' {len(values)} pack'
         source = (f'{array(left)} {array(right)} array-concat '
-                  f'{start} {length} array-slice {{format-int}} map "," join say')
-        yield source, ','.join(map(str, combined[start:start + length])) + '\n'
+                  f'{start} {length} array-slice array-reverse {{format-int}} map "," join say')
+        yield source, ','.join(map(str, reversed(combined[start:start + length]))) + '\n'
 
 
 def memory_cases():
-    for operation in ('dup 0 4095 array-slice', 'dup 0 pack array-concat'):
+    for operation in ('dup 0 4095 array-slice', 'dup 0 pack array-concat', 'dup array-reverse'):
         yield f'4095 {{1}} times 4095 pack 2500 {{{operation} drop}} times'

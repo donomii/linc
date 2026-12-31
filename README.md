@@ -143,6 +143,7 @@ changes them.
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
 | `array-slice` | `array start count -- array`; copy a range of elements |
+| `array-reverse` | `array -- array`; copy elements in reverse order |
 | `array-concat` | `left right -- array`; combine two arrays in that order |
 | `each` | `array quotation -- ...`; push each element and execute the quotation |
 | `map` | `array quotation -- array`; transform each element with a checked `value -- value` body |
@@ -285,8 +286,19 @@ normal stack, array-size, and memory limits apply.
 are raw bytes, with empty fields preserved; CSV quoting is not interpreted.
 The example also runs under Rust and the native compiler.
 
+`array-reverse` consumes an array and returns a new array with its element order
+reversed. Empty and single-element arrays are supported. It copies value slots,
+sharing immutable nested values without flattening arrays or executing quotations;
+other references to the input remain unchanged. It consumes one execution step
+and allocates arena storage, including for empty results. It uses no temporary
+data-stack slots, so it also works when the stack is full.
+
+```kitten
+10 20 30 3 pack array-reverse { say } each   // 30, then 20, then 10
+```
+
 `./kitten examples/reverse-args.ktn one two three` collects the arguments in an
-array and prints `three`, `two`, and `one` on separate lines.
+array, reverses it, and prints `three`, `two`, and `one` on separate lines.
 
 `each` consumes an array and a quotation, then visits elements from index zero
 upward. For each element it pushes the value onto the current stack and executes
