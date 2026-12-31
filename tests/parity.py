@@ -102,6 +102,9 @@ class ParityTests(unittest.TestCase):
             '99 1 1 pack { drop drop true } filter',
             '1 1 pack { dup } map', 'false true 2 pack {} filter { say } each',
             '1 2 { + } dip', 'true { 1 } { unknown } if say',
+            '42 {4095 {0} times} dip say', '0 {4096 {0} times}\ndip',
+            '0 {0 {4095 {0} times} dip}\ndip',
+            '0 {\n4097 {0} times\n} dip', '0 {\n1 0 /\n} dip',
         ]:
             self.same(program)
 

@@ -292,6 +292,7 @@ class NativeTests(unittest.TestCase):
                            '{99 false} {"wrong" fail} while say')
         self.check_program('{"{ // }"say// } ignored\n {42}call}call')
         self.check_program('0 10 { 5 { 1 + } times } times say')
+        self.check_program('42 {4095 {0} times} dip say', expected_stdout='42\n')
         # A quotation can return another quotation, be shared, or live in arrays.
         self.check_program('{{1 +}} call dup 2 pack 10 swap {call} each say')
         for example, args in [('sum-squares', ['2,-3,4']), ('sum-to', ['100']),
@@ -340,6 +341,10 @@ class NativeTests(unittest.TestCase):
             ('99 true 1 pack {2 pack} filter', 'pack count exceeds available stack values'),
             ('{dup call} dup call', 'call depth limit exceeded'),
             ('4097 {1} times', 'stack overflow'),
+            ('0 {4096 {0} times}\ndip', 'stack overflow'),
+            ('0 {0 {4095 {0} times} dip}\ndip', 'stack overflow'),
+            ('0 {\n4097 {0} times\n} dip', 'stack overflow'),
+            ('0 {\n1 0 /\n} dip', 'division by zero'),
             ('{true} {} while', 'execution step limit exceeded'),
             ('4095 {1} times 4095 pack 250 {{} map} times', 'execution step limit exceeded'),
             ('4095 {true} times 4095 pack 250 {{} filter} times', 'execution step limit exceeded'),

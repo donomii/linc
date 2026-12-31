@@ -461,6 +461,21 @@ class LanguageTests(unittest.TestCase):
         self.ok('5 { 1 + } dup dip call say', '7\n')
         self.ok('{} call {{ 42 }} call call say', '42\n')
 
+    def test_dip_stack_limit_and_diagnostics(self):
+        self.ok('42 {4095 {0} times} dip say', '42\n')
+        for source, location in [
+            ('0 {4096 {0} times}\ndip', '2:1'),
+            ('0 {0 {4095 {0} times} dip}\ndip', '2:1'),
+            ('0 {\n4097 {0} times\n} dip', '2:7'),
+            ('0 {\n1 0 /\n} dip', '2:5'),
+        ]:
+            with self.subTest(source=source):
+                result = run(source)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                error = 'division by zero' if '/' in source else 'stack overflow'
+                self.assertEqual(result.stderr, f'<stdin>:{location}: error: {error}\n')
+                self.assertEqual(result.stdout, '')
+
     def test_while(self):
         self.ok('3 { dup 0 > } { dup say 1 - } while say', '3\n2\n1\n0\n')
         self.ok('"kept" { false } { unknown } while say', 'kept\n')

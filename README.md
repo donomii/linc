@@ -199,6 +199,12 @@ depth pack { say } each               // collects and prints those two values
 99 7 1 pack { depth say } map drop    // 1; the 99 is hidden inside map
 ```
 
+`dip` needs a free stack slot after its quotation finishes so it can restore the
+saved value. For example, `42 {4095 {0} times} dip say` prints `42`, but changing
+4095 to 4096 overflows during restoration. The interpreters report that overflow
+at `dip`; errors inside its quotation retain the failing word's location.
+Native programs report an instruction count instead of source coordinates.
+
 Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates toward
 zero; remainder has the dividend's sign. Overflow and division by zero are
 errors, including `INT64_MIN / -1` and `INT64_MIN % -1`. Booleans are strict:

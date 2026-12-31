@@ -367,6 +367,7 @@ impl Runtime {
                 let q = self.quote()?;
                 let saved = self.pop()?;
                 self.execute(&q, depth + 1)?;
+                self.location = location;
                 self.push(saved)?;
             }
             b"if" => {

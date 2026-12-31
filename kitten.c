@@ -524,7 +524,9 @@ static void run_word(const char *name, unsigned depth) {
         Node *body = pop_type(QUOTATION).as.quotation;
         need(1);
         Value saved = stack[--stack_size];
+        size_t line = error_line, column = error_column;
         execute(body, depth + 1);
+        error_line = line; error_column = column;
         push(saved);
     } else if (!strcmp(name, "if")) {
         Node *otherwise = pop_type(QUOTATION).as.quotation;
