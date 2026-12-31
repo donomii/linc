@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated, memory_cases as byte_array_memory)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
@@ -36,6 +37,13 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_depth(self):
+        for source, expected in depth_valid:
+            self.ok(source, expected)
+        for source, diagnostic in depth_errors:
+            self.bad(source, diagnostic)
+        self.bad('define depth {}', 'invalid or reserved definition name')
 
     def test_byte_array_conversions(self):
         for source, expected in [*byte_array_valid(), *byte_array_generated()]:

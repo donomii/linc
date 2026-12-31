@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 
+from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated, memory_cases as byte_array_memory)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
@@ -139,6 +140,12 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_depth(self):
+        for source, expected in depth_valid:
+            self.check_program(source, expected_stdout=expected)
+        for source, diagnostic in depth_errors:
+            self.check_program(source, status=1, diagnostic=diagnostic)
 
     def test_byte_array_conversions(self):
         for source, expected in [*byte_array_valid(), *byte_array_generated(12)]:
@@ -431,7 +438,7 @@ class NativeTests(unittest.TestCase):
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
                      'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'read-line',
-                     'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
+                     'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', 'depth', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
             source, output = Path(directory) / 'input.ktn', Path(directory) / 'output.c'

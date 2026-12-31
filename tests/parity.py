@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
@@ -32,6 +33,11 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_depth(self):
+        for source, _ in [*depth_valid, *depth_errors]:
+            self.same(source)
+        self.same('define depth {}')
 
     def test_byte_array_conversions(self):
         for source, _ in [*byte_array_valid(), *byte_array_generated(), *byte_array_errors()]:

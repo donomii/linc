@@ -176,6 +176,7 @@ static inline void n_push(NValue value) {
 static inline void n_push_i(int64_t n) { n_push((NValue){.type = N_INTEGER, .as.integer = n}); }
 static inline void n_push_b(bool b) { n_push((NValue){.type = N_BOOLEAN, .as.boolean = b}); }
 static inline void n_push_s(const char *s) { n_push((NValue){.type = N_STRING, .as.string = s}); }
+static inline void n_stack_depth(void) { n_push_i((int64_t)(n_size - n_floor)); }
 static inline NValue n_pop(NType type) {
     n_need(1);
     NValue value = n_stack[--n_size];

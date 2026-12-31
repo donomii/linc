@@ -16,7 +16,7 @@ const STACK_LIMIT: usize = 4096;
 const ARRAY_LIMIT: usize = STACK_LIMIT - 1;
 const DEPTH_LIMIT: usize = 256;
 const STEP_LIMIT: usize = 1_000_000;
-const BUILTINS: &str = "dup drop swap over rot pack array-length array-at array-slice array-concat each map filter fold \
+const BUILTINS: &str = "dup drop swap over rot depth pack array-length array-at array-slice array-concat each map filter fold \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join string-bytes bytes-string read-line read-file try-read-file write-file try-write-file \
@@ -229,6 +229,7 @@ impl Runtime {
     fn word(&mut self, name: &[u8], depth: usize) -> Result<()> {
         let location = self.location;
         match name {
+            b"depth" => self.push(Value::Integer((self.stack.len() - self.floor) as i64))?,
             b"dup" | b"over" => {
                 let n = if name == b"dup" { 1 } else { 2 };
                 self.need(n)?;

@@ -84,7 +84,7 @@ there are no special exemptions for the compiler.
 ## Supported subset
 
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
-- `dup drop swap over rot`.
+- `dup drop swap over rot depth`.
 - `{ ... }` quotations, including nested quotations and quotation values in arrays.
 - `call dip if times while each map filter fold`.
 - Top-level `define name { ... }`, including forward calls and recursion.
@@ -159,6 +159,9 @@ exactly one result remains. `filter` also requires a boolean result. An empty
 array skips the body. Quotations can be stored, shared, printed as `<quotation>`,
 and compared to different value types; equality between two quotations is an
 error. Stack effects are checked at runtime, not inferred statically.
+`depth` pushes the current visible value count, excluding hidden stack values,
+before adding its own result. It matches the interpreters inside nested
+combinators and named calls, and requires one free slot on the data stack.
 
 For example, these existing programs now run natively:
 

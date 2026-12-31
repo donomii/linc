@@ -138,6 +138,7 @@ changes them.
 | `swap` | `a b -- b a` |
 | `over` | `a b -- a b a` |
 | `rot` | `a b c -- b c a` |
+| `depth` | `-- integer`; count visible stack values before pushing the result |
 | `pack` | `v0 ... vN-1 N -- array`; collect the top N values in stack order |
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
@@ -185,6 +186,18 @@ changes them.
 | `print` | `a --`; print value without newline |
 | `.s` | Print the visible stack from bottom to top without changing it |
 | `fail` | `string --`; stop with a user-supplied error message and status 1 |
+
+`depth` leaves existing values unchanged and pushes their count; an empty stack
+produces zero. It sees the same stack as `.s`, excluding values hidden by
+`map`, `filter`, or `fold` and the value saved by `dip`. Named calls and nested
+combinators retain these boundaries. The result needs one free stack slot;
+`depth` on a full stack is a stack-overflow error.
+
+```kitten
+10 20 depth say                       // 2; leaves 10 20
+depth pack { say } each               // collects and prints those two values
+99 7 1 pack { depth say } map drop    // 1; the 99 is hidden inside map
+```
 
 Arithmetic uses the usual operand order: `7 3 -` is `4`. Division truncates toward
 zero; remainder has the dividend's sign. Overflow and division by zero are

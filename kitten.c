@@ -230,7 +230,7 @@ static bool parse_integer(const char *text, int64_t *result) {
     return true;
 }
 static const char *const builtin_names[] = {
-    "dup", "drop", "swap", "over", "rot", "call", "dip", "if", "times", "while", "each", "map", "filter", "fold",
+    "dup", "drop", "swap", "over", "rot", "depth", "call", "dip", "if", "times", "while", "each", "map", "filter", "fold",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
     "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
@@ -407,6 +407,9 @@ static void execute(Node *node, unsigned depth);
 static char *read_text(FILE *input, size_t limit, const char *kind, bool recoverable);
 static void run_word(const char *name, unsigned depth) {
     if (!strcmp(name, "dup")) { need(1); push(stack[stack_size - 1]); }
+    else if (!strcmp(name, "depth")) {
+        push((Value){.type = INTEGER, .as.integer = (int64_t)(stack_size - stack_floor)});
+    }
     else if (!strcmp(name, "drop")) { need(1); --stack_size; }
     else if (!strcmp(name, "swap")) {
         need(2);
