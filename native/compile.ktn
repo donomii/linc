@@ -500,6 +500,9 @@ define declarations {
     { word-name "static inline void " swap concat "(void);\n" concat } map "" join
 }
 
+// Validate the compiler command before reading input or opening output.
+arg-count 2 != { "usage: linc-compiler INPUT OUTPUT" fail } { } if
+
 // Cursor stays separate from the compiler state so lexer helpers stay simple.
 0 arg read-file 0
 0 false false false 0 "\n" 0 false 3 pack 6 pack

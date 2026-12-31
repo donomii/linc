@@ -38,6 +38,12 @@ cc -std=c11 -O2 -Inative build/sum.c -o build/sum
 ./build/sum 10 -3
 ```
 
+The compiler requires exactly two arguments: the input Linc path and the output
+C path. Missing or extra arguments report `usage: linc-compiler INPUT OUTPUT`
+on stderr and exit with status 1 before reading input or opening output. For
+example, `./kitten native/compile.ktn` reports usage rather than an argument-index
+error. The same rule applies to the rebuilt `build/linc-compiler` executable.
+
 The executable needs neither interpreter, its source file, nor the runtime header
 when running. It uses the system C runtime. Its command-line arguments are
 program data; it has no interpreter options such as `-e` or `--help`.

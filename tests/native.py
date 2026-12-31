@@ -34,6 +34,30 @@ def compile_source(host, source, output):
 
 
 class NativeTests(unittest.TestCase):
+    def test_compiler_argument_count(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.ktn'
+            output = Path(directory) / 'output.c'
+            missing = Path(directory) / 'missing'
+            source.write_bytes(b'42 say')
+            for args in [[], [str(source)], [str(missing)],
+                         [str(source), str(output), 'extra'],
+                         [str(missing), str(output), 'extra'],
+                         [str(source), str(missing), 'extra']]:
+                for host in COMPILER_HOSTS:
+                    with self.subTest(host=host, args=args):
+                        output.write_bytes(b'keep this')
+                        command = [host, COMPILER] if host in HOSTS else [host]
+                        env = None if host in HOSTS else dict(os.environ, PATH='')
+                        result = subprocess.run([*command, *args], env=env,
+                                                capture_output=True, timeout=10)
+                        self.assertEqual(result.returncode, 1, result.stderr)
+                        self.assertIn(b'usage: linc-compiler INPUT OUTPUT', result.stderr)
+                        self.assertEqual(result.stdout, b'')
+                        self.assertEqual(source.read_bytes(), b'42 say')
+                        self.assertEqual(output.read_bytes(), b'keep this')
+                        self.assertFalse(missing.exists())
+
     def check_program(self, source, args=(), status=0, diagnostic=None,
                       files=None, expected_files=None, descriptor_limit=None, expected_stdout=None,
                       stdin_data=None, stdin_error=False, network_case=None):
