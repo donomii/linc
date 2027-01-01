@@ -1046,8 +1046,8 @@ fn write_file(path: &[u8], text: &[u8], append: bool) -> std::result::Result<(),
     result?;
     closed
 }
-fn usage(out: &mut impl Write) {
-    let _ = out.write_all(b"Usage: kitten-rs [-e PROGRAM | FILE | -] [ARG ...]\nRun a program from a file, -e text, or standard input (default).\nArguments after the program are available through arg-count and arg.\n");
+fn usage(out: &mut impl Write) -> io::Result<()> {
+    out.write_all(b"Usage: kitten-rs [-e PROGRAM | FILE | -] [ARG ...]\nRun a program from a file, -e text, or standard input (default).\nArguments after the program are available through arg-count and arg.\n")
 }
 fn run(rt: &mut Runtime, args: &[OsString], filename: &mut String) -> Result<()> {
     let first;
@@ -1096,7 +1096,14 @@ fn run(rt: &mut Runtime, args: &[OsString], filename: &mut String) -> Result<()>
 fn main() {
     let args: Vec<OsString> = std::env::args_os().collect();
     if args.len() == 2 && args[1] == "--help" {
-        usage(&mut io::stdout());
+        let mut out = io::stdout().lock();
+        if usage(&mut out).and_then(|_| out.flush()).is_err() {
+            let _ = writeln!(
+                io::stderr(),
+                "<input>:1:1: error: cannot write standard output"
+            );
+            std::process::exit(1);
+        }
         return;
     }
     if args.len() > 1
@@ -1104,7 +1111,7 @@ fn main() {
         && args[1] != "-"
         && !(args[1] == "-e" && args.len() >= 3)
     {
-        usage(&mut io::stderr());
+        let _ = usage(&mut io::stderr());
         std::process::exit(2);
     }
     let mut rt = Runtime::new();

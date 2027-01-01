@@ -569,7 +569,10 @@ class LanguageTests(unittest.TestCase):
         result = run(args=['-e', '6 7 * say'])
         self.assertEqual((result.returncode, result.stdout), (0, '42\n'))
         self.assertEqual(run('3 say', ['-']).stdout, '3\n')
-        self.assertEqual(run(args=['--help']).returncode, 0)
+        help_result = run(args=['--help'])
+        self.assertEqual(help_result.returncode, 0, help_result.stderr)
+        self.assertTrue(help_result.stdout.startswith('Usage: '))
+        self.assertEqual(help_result.stderr, '')
         for args in [['-e'], ['--unknown'], ['--help', 'extra']]:
             self.assertEqual(run(args=args).returncode, 2)
         with tempfile.TemporaryDirectory() as directory:
@@ -577,11 +580,18 @@ class LanguageTests(unittest.TestCase):
             self.assertEqual(result.returncode, 1)
             self.assertIn('cannot open file', result.stderr)
         if os.path.exists('/dev/full'):
-            with open('/dev/full', 'w') as output:
-                result = subprocess.run([BINARY, '-e', '42 say'], stdout=output,
-                                        stderr=subprocess.PIPE, text=True, timeout=10)
-            self.assertEqual(result.returncode, 1)
-            self.assertIn('cannot write standard output', result.stderr)
+            for arguments in (['-e', '42 say'], ['--help']):
+                with self.subTest(arguments=arguments), open('/dev/full', 'w') as output:
+                    result = subprocess.run([BINARY, *arguments], stdout=output,
+                                            stderr=subprocess.PIPE, text=True, timeout=10)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertIn('cannot write standard output', result.stderr)
+            # Failure to print usage must not change the invalid-argument status.
+            with open('/dev/full', 'w') as errors:
+                result = subprocess.run([BINARY, '--unknown'], stderr=errors,
+                                        stdout=subprocess.PIPE, timeout=10)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(result.stdout, b'')
 
     def test_program_arguments(self):
         source = 'arg-count say 0 arg say 1 arg say 2 arg say 0 arg say'

@@ -840,7 +840,11 @@ static void usage(FILE *out) {
 int main(int argc, char **argv) {
     char *source;
     int first_arg = 1;
-    if (argc == 2 && !strcmp(argv[1], "--help")) { usage(stdout); return 0; }
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
+        usage(stdout);
+        if (fflush(stdout) == EOF || ferror(stdout)) fail("cannot write standard output");
+        return 0;
+    }
     if (argc >= 3 && !strcmp(argv[1], "-e")) {
         first_arg = 3;
         filename = "<command>";

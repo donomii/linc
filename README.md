@@ -54,6 +54,10 @@ and examples below also work with `kitten-rs` in place of `kitten`.
 or `-`, it reads standard input until EOF. This is batch input, not yet a REPL.
 Use `./kitten ./-filename` for a filename beginning with `-`.
 
+`--help` prints usage and exits successfully. If writing or flushing that output
+fails, it reports an error and returns status 1, just like program output.
+Invalid CLI arguments return status 2 even if printing usage also fails.
+
 Pass program arguments after the filename, `-e PROGRAM`, or explicit `-`:
 
 ```sh
