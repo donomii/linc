@@ -1,0 +1,4 @@
+// Run with a source filename so stdin remains available for the answer.
+// ./kitten examples/prompt.ktn
+"Name? " print flush
+read-line { "Hello, " swap concat say } { drop } if

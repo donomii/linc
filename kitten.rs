@@ -20,7 +20,7 @@ const BUILTINS: &str = "dup drop swap over rot depth pack array-length array-at 
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join string-bytes bytes-string read-line read-file try-read-file write-file try-write-file \
-    append-file try-append-file tcp-request try-tcp-request fail say print .s";
+    append-file try-append-file tcp-request try-tcp-request fail say print flush .s";
 
 type Bytes = Rc<[u8]>;
 type Code = Rc<[Node]>;
@@ -716,6 +716,11 @@ impl Runtime {
             b"fail" => {
                 let message = self.text()?;
                 return self.fail(String::from_utf8_lossy(&message).into_owned());
+            }
+            b"flush" => {
+                if io::stdout().flush().is_err() || self.output_failed {
+                    return self.fail("cannot write standard output");
+                }
             }
             b"say" | b"print" => {
                 let value = self.pop()?;

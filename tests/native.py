@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 
+from stdout_cases import FLUSH_CASES, run_prompt, run_output_failure
 from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated, memory_cases as byte_array_memory)
@@ -61,7 +62,7 @@ class NativeTests(unittest.TestCase):
 
     def check_program(self, source, args=(), status=0, diagnostic=None,
                       files=None, expected_files=None, descriptor_limit=None, expected_stdout=None,
-                      stdin_data=None, stdin_error=False, network_case=None):
+                      stdin_data=None, stdin_error=False, network_case=None, prompt=False, stdout_error=False):
         if isinstance(source, str):
             source = source.encode()
 
@@ -77,6 +78,10 @@ class NativeTests(unittest.TestCase):
                            'os.execv(sys.argv[2], sys.argv[2:])',
                            str(descriptor_limit), *command]
             def runner(command, **options):
+                if prompt:
+                    return run_prompt(command, **options)
+                if stdout_error:
+                    return run_output_failure(command, **options)
                 return run_input(command, stdin_data, stdin_error, **options)
             if network_case is not None:
                 return run_network(command, network_case, runner=runner, **options)
@@ -140,6 +145,19 @@ class NativeTests(unittest.TestCase):
                 self.assertEqual(snapshots[-1], expected_files)
             if status:
                 self.assertRegex(native.stderr, rb'<native>:instruction \d+: error:')
+
+    def test_flush(self):
+        for source, expected in FLUSH_CASES:
+            self.check_program(source, expected_stdout=expected)
+        self.check_program((ROOT / 'examples' / 'prompt.ktn').read_bytes(),
+                           prompt=True, expected_stdout=b'Name? Hello, Linc\n')
+
+    @unittest.skipUnless(Path('/dev/full').exists(), 'requires /dev/full')
+    def test_flush_failure_stops_execution(self):
+        for text in ('"x"', '"x" 16 {dup concat} times'):
+            self.check_program(text + ' print\nflush\n"touched" "marker" write-file',
+                               stdout_error=True, status=1, diagnostic='cannot write standard output',
+                               expected_files={})
 
     def test_depth(self):
         for source, expected in depth_valid:
@@ -444,7 +462,7 @@ class NativeTests(unittest.TestCase):
         ]
         for name in ['define', 'true', 'false', 'dup', 'if', 'map', 'fold', 'try-append-file',
                      'byte-find-any', 'byte-skip-any', 'array-slice', 'array-concat', 'array-reverse', 'read-line',
-                     'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', 'depth', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
+                     'tcp-request', 'try-tcp-request', 'string-bytes', 'bytes-string', 'depth', 'flush', '0', '-x', 'x?', 'x.y', 'é', 'xé', 'x;exit(1)']:
             cases.append((f'define {name} {{}}', 'invalid or reserved definition name'))
         with tempfile.TemporaryDirectory() as directory:
             source, output = Path(directory) / 'input.ktn', Path(directory) / 'output.c'

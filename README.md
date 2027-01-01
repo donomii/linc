@@ -189,6 +189,7 @@ changes them.
 | `try-tcp-request` | `request host port timeout-ms -- response boolean`; exchange, or `"" false` |
 | `say` | `a --`; print value and newline |
 | `print` | `a --`; print value without newline |
+| `flush` | `--`; flush standard output or report an output error |
 | `.s` | Print the visible stack from bottom to top without changing it |
 | `fail` | `string --`; stop with a user-supplied error message and status 1 |
 
@@ -569,6 +570,22 @@ the file ends in a newline. It reads and converts the entire input before openin
 the output, so using the same path is supported and conversion errors leave the
 output alone. It shares `read-file`'s 1 MiB and NUL-free restrictions and `split`'s
 4,095-field limit; writing is still non-atomic.
+
+`flush` sends buffered standard output to its destination without changing the
+stack or adding a newline. Use it after a prompt before waiting for input:
+
+```kitten
+"Name? " print flush
+read-line { "Hello, " swap concat say } { drop } if
+```
+
+Run this as `./kitten examples/prompt.ktn` (also supported by Rust and native
+builds). Output buffering differs by runtime and destination; `print` and `say`
+do not guarantee an immediate flush. `flush` checks both pending writes and
+previous output errors, stopping at the `flush` word with status 1 on failure.
+Earlier output cannot be undone; later words do not run. A successful flush does
+not guarantee that another process has consumed the bytes or that a redirected
+file is durable on disk. Normal program exit also checks and flushes stdout.
 
 `read-line` reads one LF-delimited line from standard input. It returns the
 line without its terminating LF followed by `true`. An empty line returns

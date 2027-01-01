@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from stdout_cases import FLUSH_CASES, run_prompt
 from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated)
@@ -33,6 +34,15 @@ class ParityTests(unittest.TestCase):
             source = source.encode()
         results = [execute(binary, source, args) for binary in BINARIES]
         self.assertEqual(results[0], results[1], repr(source[:400]))
+
+    def test_flush(self):
+        for source, _ in FLUSH_CASES:
+            self.same(source)
+        self.same('define flush {}')
+        source = '"Name? " print flush read-line {"Hello, " swap concat say} {drop} if'
+        results = [run_prompt([binary, '-e', source]) for binary in BINARIES]
+        self.assertEqual((results[0].returncode, results[0].stdout, results[0].stderr),
+                         (results[1].returncode, results[1].stdout, results[1].stderr))
 
     def test_depth(self):
         for source, _ in [*depth_valid, *depth_errors]:

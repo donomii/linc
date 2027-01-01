@@ -626,9 +626,12 @@ static inline void n_print(int mode) {
     } else { n_need(1); n_display(n_stack[--n_size]); }
     if (mode) putchar('\n');
 }
+static inline void n_flush(void) {
+    if (fflush(stdout) == EOF || ferror(stdout)) n_fail("cannot write standard output");
+}
 static inline void n_init(int argc, char **argv) { n_argc = argc - 1; n_argv = argv + 1; }
 static inline int n_finish(void) {
-    if (fflush(stdout) == EOF || ferror(stdout)) n_fail("cannot write standard output");
+    n_flush();
     n_cleanup();
     return 0;
 }

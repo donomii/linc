@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 
+from stdout_cases import FLUSH_CASES, run_prompt, run_output_failure
 from depth_cases import VALID as depth_valid, ERRORS as depth_errors
 from byte_array_cases import (valid_cases as byte_array_valid, error_cases as byte_array_errors,
                               generated_cases as byte_array_generated, memory_cases as byte_array_memory)
@@ -37,6 +38,24 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(message, result.stderr)
         self.assertRegex(result.stderr, r'<stdin>:\d+:\d+: error:')
+
+    def test_flush(self):
+        for source, expected in FLUSH_CASES:
+            self.ok(source, expected)
+        self.bad('define flush {}', 'invalid or reserved definition name')
+        result = run_prompt([BINARY, str(ROOT / 'examples' / 'prompt.ktn')])
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, b'Name? Hello, Linc\n', b''))
+
+    @unittest.skipUnless(Path('/dev/full').exists(), 'requires /dev/full')
+    def test_flush_failure_stops_execution(self):
+        for text in ('"x"', '"x" 16 {dup concat} times'):
+            with tempfile.TemporaryDirectory() as directory:
+                source = text + ' print\nflush\n"touched" "marker" write-file'
+                result = run_output_failure([BINARY, '-e', source], cwd=directory, timeout=10)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(result.stderr, b'<command>:2:1: error: cannot write standard output\n')
+                self.assertFalse((Path(directory) / 'marker').exists())
 
     def test_depth(self):
         for source, expected in depth_valid:

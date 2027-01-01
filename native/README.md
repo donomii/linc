@@ -95,7 +95,7 @@ there are no special exemptions for the compiler.
 - `pack array-length array-at array-slice array-concat array-reverse split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
-- `print say .s fail`.
+- `print say flush .s fail`.
 - All ASCII whitespace (space, tab, CR, LF, vertical tab, form feed) and `//`
   line comments outside strings, including comments adjacent to words.
 
@@ -222,6 +222,9 @@ On Unix, CR and invalid UTF-8 bytes are preserved; C text-mode stdin translation
 can differ on other platforms. Returned lines remain in the arena until exit,
 so incremental input still has the normal total memory and execution limits.
 `examples/number-lines.ktn` runs unchanged under all three implementations.
+`flush` makes buffered stdout visible before waiting for input and reports write
+errors immediately. `examples/prompt.ktn` demonstrates a prompt without a newline;
+the shared pipe test withholds its reply until the prompt arrives.
 
 `array-slice` copies a checked range of element slots; `array-concat` combines
 two arrays left-to-right, rejecting results above 4,095 elements. `array-reverse`

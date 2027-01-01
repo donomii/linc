@@ -232,7 +232,7 @@ static bool parse_integer(const char *text, int64_t *result) {
 static const char *const builtin_names[] = {
     "dup", "drop", "swap", "over", "rot", "depth", "call", "dip", "if", "times", "while", "each", "map", "filter", "fold",
     "+", "-", "*", "/", "%", "=", "!=", "<", "<=", ">", ">=",
-    "not", "and", "or", "say", "print", ".s", "arg-count", "arg", "parse-int", "format-int",
+    "not", "and", "or", "say", "print", "flush", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
     "tcp-request", "try-tcp-request", "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
     "pack", "array-length", "array-at", "array-slice", "array-concat", "array-reverse", "string-bytes", "bytes-string", "fail", NULL
@@ -783,6 +783,8 @@ static void run_word(const char *name, unsigned depth) {
     } else if (!strcmp(name, "fail")) {
         const char *message = pop_type(STRING).as.string;
         fail("%s", message);
+    } else if (!strcmp(name, "flush")) {
+        if (fflush(stdout) == EOF || ferror(stdout)) fail("cannot write standard output");
     } else if (!strcmp(name, "say") || !strcmp(name, "print")) {
         need(1);
         display(stack[--stack_size]);

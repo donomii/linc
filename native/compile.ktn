@@ -81,6 +81,7 @@ define compile-word-2 {
     } if
 }
 define compile-word-5 {
+    dup "flush" = { drop "n_flush();" } {
     dup "depth" = { drop "n_stack_depth();" } {
     dup "false" = { drop "n_push_b(false);" } {
     dup "split" = { drop "n_split();" } {
@@ -88,6 +89,7 @@ define compile-word-5 {
     dup "times" = { drop "n_times();" } {
     dup "while" = { drop "n_while();" } {
     drop false
+    } if
     } if
     } if
     } if
