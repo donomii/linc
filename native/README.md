@@ -119,7 +119,7 @@ Quotes, backslashes, C trigraph sequences, and arbitrary input bytes cannot
 alter generated C syntax. Empty literals use an empty C string. Both forms live
 in static storage and need no allocation or interpreter at runtime. The byte
 arrays also avoid C's 4,095-byte minimum supported string-literal length limit;
-strict warning-as-error builds cover literals up to 8 KiB in the regression suite.
+strict warning-as-error builds cover literals up to 10 KiB in the regression suite.
 
 To embed a text asset in a standalone executable:
 
@@ -342,7 +342,9 @@ definition names do not count), reserving data-stack space for compiler
 temporaries. Other host limits can be reached sooner. Whitespace and
 comments do not count as tokens. Explicit frame records track nested quotations
 without recursive host calls. Bodies and function definitions use immutable
-fragment lists, flattened iteratively and joined after each body is complete.
+fragment lists, flattened iteratively, reordered with `array-reverse`, and joined
+after each body is complete. Reversal copies array slots directly instead of
+executing a Linc loop per fragment.
 Vocabulary lookup groups words by byte length to reduce host execution cost.
 Definition-name membership currently uses bounded, newline-delimited strings;
 reference checking and name encoding also consume the host budget. Empty string
@@ -353,8 +355,9 @@ resulting chunks. Each byte initializer is built with `bytes-string`; the compil
 no longer retains every growing prefix of a literal. Chunk boundaries preserve
 escapes and raw bytes, and generated initializer lines remain bounded. An 8 KiB
 literal that previously exhausted the arena now compiles under both interpreters
-and the rebuilt native compiler. Encoding still uses steps and retained storage
-per byte, so larger literals or combinations of literals can exhaust the ordinary
+and the rebuilt native compiler. Using `array-reverse` also lets the tested 10 KiB
+literal compile within the unchanged step budget. Encoding still uses steps and
+retained storage per byte, so larger literals or combinations of literals can exhaust the ordinary
 host budgets before the 1 MiB source limit. There is no promise that every source
 below that limit compiles. Output writes are non-atomic. Compilation diagnostics
 currently point into the compiler source, rather than the input source being compiled.
@@ -377,7 +380,7 @@ requires identical generated C. The default `make test` uses `make test-bootstra
 to add the rebuilt native compiler to these same checks. It compiles that output with warnings treated
 as errors, then compares native exit status, output, and error categories with
 the interpreters. It also checks generated arithmetic, every non-NUL literal
-byte, 256-byte encoding boundaries, 8 KiB literals, escapes, comment boundaries,
+byte, 256-byte encoding boundaries, 10 KiB literals, escapes, comment boundaries,
 malformed input, and that rejected input leaves existing output unchanged. String-operation checks include bounds and
 type errors, full-range integer formatting, the 1 MiB size boundary, retained
 values, and arena exhaustion. Collection checks include mixed/nested arrays,

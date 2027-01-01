@@ -344,10 +344,7 @@ define list-text {
     0 { over false != } {
         { dup 1 array-at swap 0 array-at } dip 1 +
     } while
-    { drop } dip pack
-    dup array-length
-    { dup 0 > } { 1 - over over array-at rot rot } while
-    drop array-length pack "" join
+    { drop } dip pack array-reverse "" join
 }
 
 // Compiler state: [token-count frames functions body quotation-depth registry].

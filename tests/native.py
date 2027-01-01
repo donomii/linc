@@ -254,9 +254,10 @@ class NativeTests(unittest.TestCase):
     def test_chunked_string_literals(self):
         # Exercise both sides of the encoder's 256-byte chunk boundary and C's
         # 4095-byte minimum string-literal limit. Long data formerly exhausted
-        # the compiler arena by retaining every growing escaped prefix.
+        # the compiler arena by retaining every growing escaped prefix. The 10 KiB
+        # case also exceeded the step budget before list-text used array-reverse.
         alphabet = bytes(range(1, 256)) + b'??/??=";exit(7);//'
-        for size in (255, 256, 257, 511, 512, 513, 4095, 4096, 8192):
+        for size in (255, 256, 257, 511, 512, 513, 4095, 4096, 8192, 10240):
             data = (alphabet * (size // len(alphabet) + 1))[:size]
             literal = b'"' + data.replace(b'\\', b'\\\\').replace(b'"', b'\\"') + b'"'
             with self.subTest(size=size):
