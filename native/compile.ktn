@@ -98,9 +98,11 @@ define compile-word-5 {
     } if
 }
 define compile-word-6 {
+    dup "unpack" = { drop "n_unpack();" } {
     dup "concat" = { drop "n_concat();" } {
     dup "filter" = { drop "n_transform(true);" } {
     drop false
+    } if
     } if
     } if
 }

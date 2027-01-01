@@ -1,9 +1,26 @@
-"""Shared array slice/concatenation/reversal conformance vectors and a Python oracle."""
+"""Shared array packing/slice/concatenation/reversal conformance vectors and a Python oracle."""
 import random
 
 
 def valid_cases():
     return [
+        ('99 0 pack unpack say', '99\n'),
+        ('10 20 30 3 pack unpack .s', '10 20 30\n'),
+        ('"7,3" "," split {parse-int} map unpack - say', '4\n'),
+        ('99 "cat" true {42} 7 1 pack 4 pack dup unpack '
+         '0 array-at say call say say say array-length say say', '7\n42\ntrue\ncat\n4\n99\n'),
+        ('1 2 2 pack dup unpack + say unpack - say', '3\n-1\n'),
+        ('99 1 2 2 pack 3 4 2 pack 2 pack {unpack +} map unpack + say say', '10\n99\n'),
+        ('0 1 2 2 pack 3 4 2 pack 2 pack {unpack + +} fold say', '10\n'),
+        ('4095 {0} times 0 pack unpack depth say', '4095\n'),
+        ('4094 {0} times 7 1 pack dup unpack say', '7\n'),
+        ('1 2 2 pack {4094 {0} times} dip unpack say say', '2\n1\n'),
+        ('1 2 2 pack 1 pack {4094 {0} times} dip {unpack +} map 0 array-at say', '3\n'),
+        ('0 4094 {dup 1 +} times 4095 pack unpack 4095 pack '
+         'dup 0 array-at say 4094 array-at say', '0\n4094\n'),
+        # Unpacking copies value slots without charging per-element execution steps.
+        ('4094 {0} times 4094 pack 300 {dup unpack 4094 pack drop} times '
+         'array-length say', '4094\n'),
         ('0 pack array-reverse array-length say', '0\n'),
         ('99 42 1 pack array-reverse {say} each say', '42\n99\n'),
         ('1 2 3 3 pack dup array-reverse {say} each {say} each', '3\n2\n1\n1\n2\n3\n'),
@@ -40,6 +57,16 @@ def valid_cases():
 
 def error_cases():
     cases = [
+        ('unpack', 'stack underflow'),
+        ('true unpack', 'expected array'),
+        ('"array" unpack', 'expected array'),
+        ('{} unpack', 'expected array'),
+        ('1 unpack', 'expected array'),
+        ('1 2 2 pack {4095 {0} times} dip\nunpack', 'stack overflow'),
+        ('1 2 3 3 pack 1 pack {4094 {0} times} dip {unpack} map', 'stack overflow'),
+        ('0 pack 1 1 pack {drop unpack} map', 'stack underflow'),
+        ('0 pack 1 pack {unpack} map', 'map quotation must leave exactly one value'),
+        ('1 2 2 pack 1 pack {unpack} map', 'map quotation must leave exactly one value'),
         ('array-reverse', 'stack underflow'),
         ('true array-reverse', 'expected array'),
         ('"array" array-reverse', 'expected array'),
@@ -64,7 +91,7 @@ def error_cases():
                          (9223372036854775807, 0), (0, 9223372036854775807),
                          (1, 9223372036854775807)]:
         cases.append((f'10 20 30 3 pack {start} {count} array-slice', 'array slice out of range'))
-    for word in ('array-slice', 'array-concat', 'array-reverse'):
+    for word in ('array-slice', 'array-concat', 'array-reverse', 'unpack'):
         cases.append((f'define {word} {{}}', 'invalid or reserved definition name'))
     return cases
 
@@ -80,7 +107,8 @@ def generated_cases(count=40):
         def array(values):
             return ' '.join(map(str, values)) + f' {len(values)} pack'
         source = (f'{array(left)} {array(right)} array-concat '
-                  f'{start} {length} array-slice array-reverse {{format-int}} map "," join say')
+                  f'{start} {length} array-slice array-reverse unpack {length} pack '
+                  '{format-int} map "," join say')
         yield source, ','.join(map(str, reversed(combined[start:start + length]))) + '\n'
 
 

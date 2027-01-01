@@ -375,6 +375,12 @@ static inline void n_array_concat(void) {
     memcpy(result->items + left->length, right->items, right->length * sizeof(NValue));
     n_push((NValue){.type = N_ARRAY, .as.array = result});
 }
+static inline void n_unpack(void) {
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    if (array->length > N_STACK_LIMIT - n_size) n_fail("stack overflow");
+    memcpy(n_stack + n_size, array->items, array->length * sizeof(NValue));
+    n_size += array->length;
+}
 static inline void n_pack(void) {
     int64_t count = n_pop(N_INTEGER).as.integer;
     if (count < 0) n_fail("pack requires a nonnegative count");

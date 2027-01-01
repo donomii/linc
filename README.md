@@ -144,6 +144,7 @@ changes them.
 | `rot` | `a b c -- b c a` |
 | `depth` | `-- integer`; count visible stack values before pushing the result |
 | `pack` | `v0 ... vN-1 N -- array`; collect the top N values in stack order |
+| `unpack` | `array -- v0 ... vN-1`; place elements on the stack in array order |
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
 | `array-slice` | `array start count -- array`; copy a range of elements |
@@ -262,6 +263,23 @@ nested arrays; duplicating an array shares it. Array storage is charged to the
 128 MiB arena budget and lives until exit. Arrays are limited to 4,095 elements;
 `pack` also requires available stack values and a slot for the count. Mutation,
 structural equality, and recursive display remain future work.
+
+`unpack` consumes an array and puts its elements on the stack in order, with the
+last element on top. An empty array leaves no values. It copies value slots and
+shares immutable contents, preserving types and other references to the array;
+it neither flattens nested arrays nor executes quotations. It adds no count.
+
+```kitten
+10 20 30 3 pack unpack .s             // 10 20 30
+"7,3" "," split { parse-int } map unpack - say   // 4
+```
+
+There must be room for every element after removing the array, including stack
+slots hidden by `map`, `filter`, or `fold`; otherwise `unpack` reports stack
+overflow. It cannot access hidden values and does not relax those combinators'
+result-count checks. It consumes one execution step and allocates no new array
+or string storage. Unlike `{} each`, it does not charge a step per element or
+enter a quotation. The shared C, Rust, and native suites cover these rules.
 
 `array-slice` copies `count` elements starting at the zero-based `start` index.
 Both integers must be nonnegative, `start` may equal the array length, and

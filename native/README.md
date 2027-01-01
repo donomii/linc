@@ -92,7 +92,7 @@ there are no special exemptions for the compiler.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `string-bytes bytes-string` (NUL-free byte-array conversion).
-- `pack array-length array-at array-slice array-concat array-reverse split join`.
+- `pack unpack array-length array-at array-slice array-concat array-reverse split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
 - `print say flush .s fail`.
@@ -262,6 +262,13 @@ scalars and nested arrays, retain element types, and support zero-based
 `pack` also requires that many available stack values. Arrays print as `<array>`.
 Equality between two arrays remains an error, including comparing an array with
 itself; an array and a scalar compare unequal.
+
+`unpack` consumes an array and puts its elements on the stack in array order,
+without a count, flattening, or quotation execution. Empty arrays leave no
+values. It shares immutable contents, consumes one execution step, and allocates
+no new array or string storage. All elements must fit within the 4,096-slot stack,
+including slots hidden by checked combinators. Shared conformance tests cover
+ordering, mixed values, full stacks, and checked combinator boundaries.
 
 `split` matches exact, nonempty byte delimiters without overlapping matches and
 preserves leading, trailing, and consecutive empty fields. An empty input gives
