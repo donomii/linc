@@ -799,12 +799,38 @@ class NativeTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.check_program(source, args, 1, diagnostic)
 
+    def test_integer_literal_overflow_preserves_output(self):
+        tokens = ['9223372036854775808', '+9223372036854775808',
+                  '-9223372036854775809', '0009223372036854775808',
+                  '-0009223372036854775809', '9' * 8192]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'input.ktn'
+            output = Path(directory) / 'output.c'
+            for token in tokens:
+                for body in (token, '{' + token + '} drop', 'define unused {' + token + '}'):
+                    source.write_text('"must not execute" say ' + body)
+                    for host in COMPILER_HOSTS:
+                        with self.subTest(host=host, token=token[:30], context=body[:20]):
+                            output.write_bytes(b'keep this')
+                            result = compile_source(host, source, output)
+                            self.assertEqual(result.returncode, 1, result.stderr)
+                            self.assertIn(b'integer literal out of range', result.stderr)
+                            self.assertEqual(result.stdout, b'')
+                            self.assertEqual(output.read_bytes(), b'keep this')
+                            if host in HOSTS:
+                                interpreted = subprocess.run([host, str(source)],
+                                                             capture_output=True, timeout=10)
+                                self.assertEqual(interpreted.returncode, 1, interpreted.stderr)
+                                self.assertIn(b'integer literal out of range', interpreted.stderr)
+                                self.assertEqual(interpreted.stdout, b'')
+
     def test_rejected_input_preserves_output(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / 'input.ktn'
             output = Path(directory) / 'output.c'
             for program in ['unknown', '{unknown} drop', 'define x {missing} x',
-                            '9223372036854775808', '1;system(0)']:
+                            '9223372036854775808x', '++9223372036854775808',
+                            '--1', '١', '1;system(0)']:
                 source.write_text(program)
                 for host in COMPILER_HOSTS:
                     output.write_bytes(b'keep this')

@@ -83,6 +83,14 @@ there are no special exemptions for the compiler.
 
 ## Supported subset
 
+Decimal literals outside the signed 64-bit range report `integer literal out of
+range`, matching both interpreters. For example, `9223372036854775808` and
+`-9223372036854775809` are rejected, including inside unused quotations or
+definitions. Compilation stops before opening the output file. Malformed tokens
+such as `9223372036854775808x` still report `unsupported native token`.
+Compiler diagnostics currently locate the check in the compiler itself, rather
+than the input source.
+
 - Signed 64-bit decimal integers, `true` / `false`, and NUL-free string literals.
 - `dup drop swap over rot depth`.
 - `{ ... }` quotations, including nested quotations and quotation values in arrays.

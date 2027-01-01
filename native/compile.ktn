@@ -475,7 +475,16 @@ define read-definition {
     } dip
     word-name true open-frame
 }
+// A nonempty token is decimal syntax only with digits after its optional sign.
+// Conversion already failed; classify overflow without parsing the value again.
+define integer-token {
+    dup 0 byte-at dup 43 = swap 45 = or { 1 } { 0 } if
+    over byte-length over > {
+        over "0123456789" rot byte-skip-any swap byte-length =
+    } { drop drop false } if
+}
 define accept-reference {
+    dup integer-token { "integer literal out of range" fail } { } if
     dup valid-name not { "unsupported native token: " swap concat fail } { } if
     // Record every call for validation after the whole source has been parsed.
     2 pack
