@@ -352,7 +352,7 @@ definition names do not count), reserving data-stack space for compiler
 temporaries. Other host limits can be reached sooner. Whitespace and
 comments do not count as tokens. Explicit frame records track nested quotations
 without recursive host calls. Bodies and function definitions use immutable
-fragment lists, flattened iteratively, reordered with `array-reverse`, and joined
+fragment lists, flattened iteratively with `unpack`, reordered with `array-reverse`, and joined
 after each body is complete. Reversal copies array slots directly instead of
 executing a Linc loop per fragment.
 Vocabulary lookup groups words by byte length to reduce host execution cost.
@@ -365,8 +365,10 @@ resulting chunks. Each byte initializer is built with `bytes-string`; the compil
 no longer retains every growing prefix of a literal. Chunk boundaries preserve
 escapes and raw bytes, and generated initializer lines remain bounded. An 8 KiB
 literal that previously exhausted the arena now compiles under both interpreters
-and the rebuilt native compiler. Using `array-reverse` also lets the tested 10 KiB
-literal compile within the unchanged step budget. Encoding still uses steps and
+and the rebuilt native compiler. Using `array-reverse` lets the tested 10 KiB
+literal compile within the unchanged step budget. Unpacking each two-element
+fragment-list link removes repeated indexed lookups, extending this coverage to
+11,008 bytes (43 chunks). Encoding still uses steps and
 retained storage per byte, so larger literals or combinations of literals can exhaust the ordinary
 host budgets before the 1 MiB source limit. There is no promise that every source
 below that limit compiles. Output writes are non-atomic. Compilation diagnostics

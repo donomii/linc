@@ -346,7 +346,7 @@ define read-instruction {
 // Flatten iteratively, then reverse the slots: no host recursion per token.
 define list-text {
     0 { over false != } {
-        { dup 1 array-at swap 0 array-at } dip 1 +
+        { unpack swap } dip 1 +
     } while
     { drop } dip pack array-reverse "" join
 }

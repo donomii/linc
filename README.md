@@ -21,7 +21,7 @@ I/O, and bounded TCP requests. `make bootstrap` builds a native compiler, has it
 rebuild its own source, and checks successive stages and conformance. See
 [the native bootstrap guide](native/README.md) for the exact checks and limits.
 Large string literals are encoded in bounded chunks into static byte arrays; native tests
-cover 10 KiB literals, raw bytes, and escapes without raising the compiler's budgets.
+cover 11,008-byte literals, raw bytes, and escapes without raising the compiler's budgets.
 
 This is a proof of concept toward a useful new version of Kitten. It is **not
 source-compatible with upstream Kitten**: this first milestone uses postfix
