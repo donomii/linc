@@ -283,6 +283,24 @@ execution step and allocates a full array in the arena, even if the replacement
 equals the old value. Repeated updates therefore copy and retain the full array
 each time; the usual memory and stack limits apply.
 
+`replace-column.ktn` uses `array-set` to edit one zero-based column in each
+comma-delimited stdin row, under C, Rust, or native execution:
+
+```sh
+printf 'red,old\nblue,old\n' | ./kitten examples/replace-column.ktn 1 new
+# red,new
+# blue,new
+```
+
+It requires exactly an index and a replacement, validating the nonnegative
+integer index before reading input. Empty fields are preserved; an empty row
+has one empty field. Rows without the selected column stop processing, leaving
+earlier output intact. Each processed row gets a final LF, including an
+unterminated last row. Fields and replacements are literal bytes: commas and
+newlines in the replacement are emitted unchanged, with no CSV quoting or
+escaping. CR bytes are preserved as field data. The `read-line`, `split`, and
+retained-allocation limits still apply.
+
 `unpack` consumes an array and puts its elements on the stack in order, with the
 last element on top. An empty array leaves no values. It copies value slots and
 shares immutable contents, preserving types and other references to the array;

@@ -1,0 +1,13 @@
+// Replace a zero-based comma-delimited column in every stdin row.
+// printf 'red,old\nblue,old\n' | ./kitten examples/replace-column.ktn 1 new
+// Literal byte fields only: no CSV quoting or escaping.
+arg-count 2 = {} { "usage: replace-column INDEX VALUE" fail } if
+0 arg parse-int
+dup 0 < { "column index must be nonnegative" fail } {} if
+1 arg
+{ read-line } {
+    // Keep the index and replacement below a working copy and the row.
+    { over over } dip
+    "," split rot rot array-set "," join say
+} while
+drop drop drop

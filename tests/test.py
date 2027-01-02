@@ -14,6 +14,7 @@ from byte_array_cases import (valid_cases as byte_array_valid, error_cases as by
                               generated_cases as byte_array_generated, memory_cases as byte_array_memory)
 from tcp_cases import cases as tcp_cases, error_cases as tcp_errors, invalid_hosts, run_network
 from stdin_cases import cases as stdin_cases, run_input
+from replace_column_cases import cases as replace_column_cases
 from fold_cases import valid_cases as fold_valid, error_cases as fold_errors, generated_cases as fold_generated
 from array_cases import valid_cases, error_cases, generated_cases, memory_cases
 
@@ -118,6 +119,18 @@ class LanguageTests(unittest.TestCase):
                 self.assertIn(b'invalid integer string', result.stderr)
             else:
                 self.assertEqual(result.stderr, b'')
+
+    def test_replace_column_example(self):
+        for args, data, expected, diagnostic in replace_column_cases():
+            with self.subTest(args=args, data=data):
+                result = run_input([BINARY, str(ROOT / 'examples' / 'replace-column.ktn'), *args],
+                                   data, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, int(diagnostic is not None), result.stderr)
+                self.assertEqual(result.stdout, expected)
+                if diagnostic:
+                    self.assertIn(diagnostic.encode(), result.stderr)
+                else:
+                    self.assertEqual(result.stderr, b'')
 
     def test_standard_input_lines(self):
         for source, data, expected, diagnostic in stdin_cases():
