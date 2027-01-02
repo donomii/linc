@@ -891,6 +891,18 @@ make sanitize     # C interpreter and native programs with ASan and UBSan
 rustfmt --check --edition 2021 kitten.rs
 ```
 
+Test and bootstrap targets use `python3` by default. To select a Python 3
+executable outside `PATH`, pass `PYTHON=/path/to/python3` to Make, including for
+`sanitize`. The value is one executable path (paths with spaces are supported),
+not a command with interpreter flags. For example:
+
+```sh
+make test PYTHON=/opt/python/bin/python3 RUSTC=/opt/rust/bin/rustc
+make bootstrap PYTHON="/opt/test tools/bin/python3"
+```
+
+The bootstrap suite passes the selected interpreter to its child test runners.
+
 The sanitizer target requires compiler sanitizer runtimes. Tests exercise
 combinators, recursion, CLI input, diagnostics, resource limits, and checked
 arithmetic against an independent Python integer oracle. The differential suite

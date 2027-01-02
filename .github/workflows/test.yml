@@ -9,5 +9,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustc --version
       - run: rustfmt --check --edition 2021 kitten.rs
-      - run: make test
+      - name: Run make test
+        run: |
+          mkdir -p "$RUNNER_TEMP/python tools"
+          ln -s "$(command -v python3)" "$RUNNER_TEMP/python tools/python3"
+          make test PYTHON="$RUNNER_TEMP/python tools/python3"
       - run: make sanitize
