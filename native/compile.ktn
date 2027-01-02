@@ -121,7 +121,9 @@ define compile-word-9 {
     dup "arg-count" = { drop "n_arg_count();" } {
     dup "parse-int" = { drop "n_parse_int(false);" } {
     dup "read-file" = { drop "n_read_file(false);" } {
+    dup "array-set" = { drop "n_array_set();" } {
     drop false
+    } if
     } if
     } if
     } if

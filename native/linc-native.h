@@ -327,6 +327,17 @@ static inline NArray *n_new_array(size_t length) {
     array->length = length;
     return array;
 }
+static inline void n_array_set(void) {
+    n_need(1);
+    NValue value = n_stack[--n_size];
+    int64_t index = n_pop(N_INTEGER).as.integer;
+    const NArray *array = n_pop(N_ARRAY).as.array;
+    if (index < 0 || (uint64_t)index >= array->length) n_fail("array index out of range");
+    NArray *result = n_new_array(array->length);
+    memcpy(result->items, array->items, array->length * sizeof(NValue));
+    result->items[(size_t)index] = value;
+    n_push((NValue){.type = N_ARRAY, .as.array = result});
+}
 static inline void n_array_slice(void) {
     int64_t count = n_pop(N_INTEGER).as.integer;
     int64_t start = n_pop(N_INTEGER).as.integer;

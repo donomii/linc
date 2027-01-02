@@ -100,7 +100,7 @@ than the input source.
 - `arg-count arg parse-int try-parse-int format-int`.
 - `byte-length byte-at byte-slice byte-find-any byte-skip-any concat`.
 - `string-bytes bytes-string` (NUL-free byte-array conversion).
-- `pack unpack array-length array-at array-slice array-concat array-reverse split join`.
+- `pack unpack array-length array-at array-set array-slice array-concat array-reverse split join`.
 - `read-line read-file try-read-file write-file try-write-file append-file try-append-file`.
 - `tcp-request try-tcp-request` (bounded numeric IPv4 exchange).
 - `print say flush .s fail`.
@@ -270,6 +270,14 @@ scalars and nested arrays, retain element types, and support zero-based
 `pack` also requires that many available stack values. Arrays print as `<array>`.
 Equality between two arrays remains an error, including comparing an array with
 itself; an array and a scalar compare unequal.
+
+`array-set` (`array index value -- array`) copies an array with one element
+replaced, preserving its length and all existing references. Indexes must be
+nonnegative and strictly below the length; empty arrays cannot be updated.
+Replacements may have any type, including nested arrays and quotations, which
+are shared without execution. Each update copies all slots, charges the arena
+for a full array, and consumes one execution step. Shared tests cover preserved
+inputs, mixed values, bounds, full stacks, nested lifetimes, and memory limits.
 
 `unpack` consumes an array and puts its elements on the stack in array order,
 without a count, flattening, or quotation execution. Empty arrays leave no

@@ -1,9 +1,21 @@
-"""Shared array packing/slice/concatenation/reversal conformance vectors and a Python oracle."""
+"""Shared immutable-array conformance vectors and a Python oracle."""
 import random
 
 
 def valid_cases():
     return [
+        ('99 10 20 30 3 pack dup 1 77 array-set unpack .s '
+         'drop drop drop unpack .s', '99 <array> 10 77 30\n99 10 20 30\n'),
+        ('"old" 1 pack 0 true array-set unpack say', 'true\n'),
+        ('1 2 2 pack 1 "new" array-set unpack say say', 'new\n1\n'),
+        ('0 1 pack 0 {42} array-set 0 array-at call say', '42\n'),
+        ('0 1 pack dup 0 rot array-set 0 array-at 0 array-at say', '0\n'),
+        ('1 2 2 pack 3 4 2 pack 2 pack {0 99 array-set} map '
+         '{unpack say say} each', '2\n99\n4\n99\n'),
+        ('4093 {0} times 1 1 pack 0 7 array-set 0 array-at say', '7\n'),
+        ('4095 {0} times 4095 pack 4094 42 array-set '
+         'dup array-length say dup 0 array-at say 4094 array-at say', '4095\n0\n42\n'),
+        ('0 1 pack 10000 {dup 0 rot array-set} times drop "done" say', 'done\n'),
         ('99 0 pack unpack say', '99\n'),
         ('10 20 30 3 pack unpack .s', '10 20 30\n'),
         ('"7,3" "," split {parse-int} map unpack - say', '4\n'),
@@ -57,6 +69,17 @@ def valid_cases():
 
 def error_cases():
     cases = [
+        ('array-set', 'stack underflow'),
+        ('0 array-set', 'stack underflow'),
+        ('0 42 array-set', 'stack underflow'),
+        ('true 0 42 array-set', 'expected array'),
+        ('0 pack false 42 array-set', 'expected integer'),
+        ('0 pack 0 42 array-set', 'array index out of range'),
+        ('1 1 pack -1 42 array-set', 'array index out of range'),
+        ('1 1 pack 1 42 array-set', 'array index out of range'),
+        ('1 1 pack 9223372036854775807 42 array-set', 'array index out of range'),
+        ('1 1 pack -9223372036854775808 42 array-set', 'array index out of range'),
+        ('0 pack 1 1 pack {drop 0 42 array-set} map', 'stack underflow'),
         ('unpack', 'stack underflow'),
         ('true unpack', 'expected array'),
         ('"array" unpack', 'expected array'),
@@ -91,7 +114,7 @@ def error_cases():
                          (9223372036854775807, 0), (0, 9223372036854775807),
                          (1, 9223372036854775807)]:
         cases.append((f'10 20 30 3 pack {start} {count} array-slice', 'array slice out of range'))
-    for word in ('array-slice', 'array-concat', 'array-reverse', 'unpack'):
+    for word in ('array-slice', 'array-concat', 'array-reverse', 'array-set', 'unpack'):
         cases.append((f'define {word} {{}}', 'invalid or reserved definition name'))
     return cases
 
@@ -106,12 +129,19 @@ def generated_cases(count=40):
         length = rng.randrange(len(combined) - start + 1)
         def array(values):
             return ' '.join(map(str, values)) + f' {len(values)} pack'
+        selected = list(reversed(combined[start:start + length]))
+        update = ''
+        if selected:
+            index = rng.randrange(length)
+            value = rng.randrange(-100, 101)
+            selected[index] = value
+            update = f'{index} {value} array-set '
         source = (f'{array(left)} {array(right)} array-concat '
                   f'{start} {length} array-slice array-reverse unpack {length} pack '
-                  '{format-int} map "," join say')
-        yield source, ','.join(map(str, reversed(combined[start:start + length]))) + '\n'
+                  + update + '{format-int} map "," join say')
+        yield source, ','.join(map(str, selected)) + '\n'
 
 
 def memory_cases():
-    for operation in ('dup 0 4095 array-slice', 'dup 0 pack array-concat', 'dup array-reverse'):
+    for operation in ('dup 0 4095 array-slice', 'dup 0 pack array-concat', 'dup array-reverse', 'dup 0 true array-set'):
         yield f'4095 {{1}} times 4095 pack 2500 {{{operation} drop}} times'

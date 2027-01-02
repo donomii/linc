@@ -16,7 +16,7 @@ const STACK_LIMIT: usize = 4096;
 const ARRAY_LIMIT: usize = STACK_LIMIT - 1;
 const DEPTH_LIMIT: usize = 256;
 const STEP_LIMIT: usize = 1_000_000;
-const BUILTINS: &str = "dup drop swap over rot depth pack unpack array-length array-at array-slice array-concat array-reverse each map filter fold \
+const BUILTINS: &str = "dup drop swap over rot depth pack unpack array-length array-at array-set array-slice array-concat array-reverse each map filter fold \
     call dip if times while + - * / % = != < <= > >= not and or \
     arg-count arg parse-int try-parse-int format-int byte-length byte-at byte-slice byte-find-any byte-skip-any \
     concat split join string-bytes bytes-string read-line read-file try-read-file write-file try-write-file \
@@ -275,6 +275,19 @@ impl Runtime {
                     return self.fail("array index out of range");
                 }
                 self.push(a[i as usize].clone())?;
+            }
+            b"array-set" => {
+                let value = self.pop()?;
+                let index = self.int()?;
+                let array = self.collection()?;
+                if index < 0 || index as u64 >= array.len() as u64 {
+                    return self.fail("array index out of range");
+                }
+                self.charge_array(array.len())?;
+                let mut values = array.to_vec();
+                values[index as usize] = value;
+                let result = self.array(values);
+                self.push(Value::Array(result))?;
             }
             b"array-slice" => {
                 let count = self.int()?;

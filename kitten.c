@@ -235,7 +235,7 @@ static const char *const builtin_names[] = {
     "not", "and", "or", "say", "print", "flush", ".s", "arg-count", "arg", "parse-int", "format-int",
     "byte-length", "byte-at", "byte-slice", "byte-find-any", "byte-skip-any", "concat", "split", "join", "read-line", "read-file", "write-file",
     "tcp-request", "try-tcp-request", "try-parse-int", "try-read-file", "try-write-file", "append-file", "try-append-file",
-    "pack", "unpack", "array-length", "array-at", "array-slice", "array-concat", "array-reverse", "string-bytes", "bytes-string", "fail", NULL
+    "pack", "unpack", "array-length", "array-at", "array-set", "array-slice", "array-concat", "array-reverse", "string-bytes", "bytes-string", "fail", NULL
 };
 static bool builtin(const char *name) {
     for (size_t i = 0; builtin_names[i]; ++i)
@@ -447,6 +447,17 @@ static void run_word(const char *name, unsigned depth) {
         Array *array = pop_type(ARRAY).as.array;
         if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
         push(array->items[(size_t)index]);
+    } else if (!strcmp(name, "array-set")) {
+        need(1);
+        Value value = stack[--stack_size];
+        int64_t index = pop_type(INTEGER).as.integer;
+        Array *array = pop_type(ARRAY).as.array;
+        if (index < 0 || (uint64_t)index >= array->length) fail("array index out of range");
+        Array *result = allocate(sizeof(*result) + array->length * sizeof(Value));
+        result->length = array->length;
+        memcpy(result->items, array->items, array->length * sizeof(Value));
+        result->items[(size_t)index] = value;
+        push((Value){.type = ARRAY, .as.array = result});
     } else if (!strcmp(name, "array-slice")) {
         int64_t count = pop_type(INTEGER).as.integer;
         int64_t start = pop_type(INTEGER).as.integer;

@@ -147,6 +147,7 @@ changes them.
 | `unpack` | `array -- v0 ... vN-1`; place elements on the stack in array order |
 | `array-length` | `array -- integer`; number of elements |
 | `array-at` | `array index -- value`; retrieve an element (zero-based) |
+| `array-set` | `array index value -- array`; copy with one element replaced |
 | `array-slice` | `array start count -- array`; copy a range of elements |
 | `array-reverse` | `array -- array`; copy elements in reverse order |
 | `array-concat` | `left right -- array`; combine two arrays in that order |
@@ -263,6 +264,24 @@ nested arrays; duplicating an array shares it. Array storage is charged to the
 128 MiB arena budget and lives until exit. Arrays are limited to 4,095 elements;
 `pack` also requires available stack values and a slot for the count. Mutation,
 structural equality, and recursive display remain future work.
+
+`array-set` returns a new array of the same length with the element at `index`
+replaced by `value`. The index must be an integer in `0 <= index < array-length`;
+negative indexes, the end index, and every index into an empty array are errors.
+The replacement may be any value, including a different type, a quotation, or
+an array. Quotations are stored without executing them.
+
+```kitten
+10 20 30 3 pack dup 1 99 array-set
+{ say } each                         // 10, 99, 30
+{ say } each                         // original remains 10, 20, 30
+```
+
+Updates copy every value slot and share immutable contents. Existing references
+remain unchanged, including references to nested arrays. Each call consumes one
+execution step and allocates a full array in the arena, even if the replacement
+equals the old value. Repeated updates therefore copy and retain the full array
+each time; the usual memory and stack limits apply.
 
 `unpack` consumes an array and puts its elements on the stack in order, with the
 last element on top. An empty array leaves no values. It copies value slots and
